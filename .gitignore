@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+
+# Datos reales (seriales, logins, enlaces internos): nunca van al repositorio
+*.csv
+!ejemplo-hoja.csv
+*.xlsx
+datos.js
+revision-estaciones-copia-*.json

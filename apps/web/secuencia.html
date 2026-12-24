@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Secuencia de escáneres</title>
+<link rel="stylesheet" href="/src/secuencia.css">
+</head>
+<body>
+
+<main>
+  <div class="head">
+    <h1>Secuencia</h1>
+    <p id="count"></p>
+  </div>
+
+  <div class="toolbar">
+    <button class="switch" id="chipWin" role="switch" aria-checked="false"><span class="track"><span class="knob"></span></span>Estación con Windows (sin alarma)</button>
+    <span class="spacer"></span>
+    <button class="chip" id="chipSwap">⇄ Intercambiar</button>
+    <button class="chip" id="btnExport" title="Descarga una copia de la secuencia">⤓ Exportar</button>
+    <button class="chip" id="btnImport" title="Importar copia">⤒ Importar</button>
+    <button class="chip" id="btnReset" title="Volver a la secuencia oficial">↺ Secuencia oficial</button>
+    <button class="switch" id="chipClean" role="switch" aria-checked="false" title="Reproduce los códigos de barras redibujados nítidos. Las fotos (QR) se muestran tal cual"><span class="track"><span class="knob"></span></span>Códigos limpios</button>
+    <button class="chip primary" id="btnPlay">▶ Reproducir</button>
+  </div>
+
+  <div class="grid" id="grid"></div>
+</main>
+
+<section id="player" aria-label="Reproductor">
+  <div class="top">
+    <button class="icon-btn" id="pMinus" title="Más pequeño (−)">−</button>
+    <button class="icon-btn" id="pPlus" title="Más grande (+)">+</button>
+    <button class="icon-btn" id="pClose" title="Salir (Esc)">✕</button>
+  </div>
+  <div class="stagewrap">
+    <div class="headtop"><div class="step" id="pStep"></div><div class="pname" id="pName"></div><div class="aviso" id="pAviso" hidden>Escanea el código de la base que tienes delante, no esta foto. La foto solo enseña dónde está.</div></div>
+    <div class="stage" id="pStage"></div>
+  </div>
+  <div class="dots" id="pDots"></div>
+  <div class="hint">Espacio / → / clic: siguiente · ←: atrás · + −: tamaño · R: repetir · Esc: salir</div>
+</section>
+
+<input type="file" id="filePick" accept="image/*">
+<input type="file" id="fileImport" accept=".js,.json">
+<div class="toast" id="toast"></div>
+<script type="module" src="/src/secuencia.js"></script>
+</body>
+</html>
