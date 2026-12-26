@@ -18,10 +18,10 @@
     <span class="spacer"></span>
     <span class="count" id="count"></span>
     <button class="chip" id="btnSearch" title="Buscar estación (Ctrl+K)" aria-expanded="false" aria-controls="searchPop">⌕ Buscar</button>
-    <button class="chip" id="btnExcel">🔗 Conectar Excel</button>
-    <button class="chip primary hidden" id="btnEnviar"></button>
+    <button class="chip" id="btnExcel" aria-live="polite">Excel…</button>
     <button class="chip" id="btnImport" title="Excel de estaciones (todas las pestañas) o CSV de la pestaña de esta planta">⤒ Importar</button>
     <button class="chip" id="btnEditor">✎ Editor</button>
+    <button class="chip" id="btnSalir" title="Cerrar la sesión y borrar los datos de este navegador">Salir</button>
   </div>
 
   <div class="work" id="workView">
@@ -112,7 +112,7 @@
       <div class="map-lists" id="mapLists"></div>
       <details class="map-sec">
         <summary id="listTitle">Revisiones guardadas</summary>
-        <p class="sub">Clic en una fila para corregirla. Todo se guarda en este navegador.</p>
+        <p class="sub">Clic en una fila para corregirla. El historial es común para todos.</p>
         <div class="table-wrap"><table id="list"></table></div>
       </details>
     </section>
@@ -135,10 +135,20 @@
   <div class="search-res" id="searchRes"></div>
 </div>
 
+<dialog id="entrarDlg">
+  <form class="dlg" id="entrarForm">
+    <h2>Estaciones y escáneres</h2>
+    <p class="sub">Escribe la contraseña de acceso.</p>
+    <label><span class="label">Contraseña</span><input type="password" id="clave" class="enlace" autocomplete="current-password" required></label>
+    <p class="sub error" id="claveError" role="alert"></p>
+    <div class="actions"><button class="chip primary" type="submit">Entrar</button></div>
+  </form>
+</dialog>
+
 <dialog id="editor">
   <div class="dlg">
     <h2>Editor</h2>
-    <p class="sub">Una opción por línea. Se guardan en este navegador. Plantas, zonas y estaciones son fijas.</p>
+    <p class="sub">Una opción por línea. Son comunes para todos. Plantas, zonas y estaciones son fijas.</p>
     <div class="dlg-grid">
       <label><span class="label">Logins</span><textarea id="edLogins"></textarea></label>
       <label><span class="label">Modelos</span><textarea id="edModels"></textarea></label>

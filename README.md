@@ -3,7 +3,7 @@
 Une `revision-estaciones` (ficha y mapa de estaciones) y `scanner-sequence` (secuencia de códigos para configurar escáneres).
 
 ```
-apps/web   front (Vite, JS sin framework) → Vercel
+apps/web   front (Vite, JS sin framework) → lo sirve el back
 apps/api   back (Node, sin dependencias)  → VPS
 ```
 
@@ -17,26 +17,51 @@ npm run dev
 Abre http://localhost:5173. El back escucha en http://127.0.0.1:3001 y el front le pasa todo lo que va a `/api`.
 `npm run build` genera el front en `apps/web/dist`.
 
-## Escribir en el Excel compartido (SharePoint)
+## Historial común y acceso
 
-La app escribe en el archivo que OneDrive sincroniza en tu PC; OneDrive lo sube con tu cuenta. No usa cookies ni
-contraseñas y el archivo no sale de tu navegador. Hace falta **Chrome o Edge**.
+El historial vive en el servidor (`apps/api`), así que todos ven lo mismo. Se entra con una contraseña común. Cada
+navegador guarda una copia para seguir funcionando sin conexión y sube los cambios al volver; **Salir** la borra.
 
-1. En SharePoint, abre la carpeta del Excel y pulsa **Sincronizar** (o **Agregar acceso directo a OneDrive**).
-2. En el Explorador, clic derecho sobre el archivo → **Conservar siempre en este dispositivo**.
-3. En la app, **🔗 Conectar Excel**, elige ese archivo y acepta el permiso.
+- Contraseña: `APP_PASSWORD` en `apps/api/.env` (ver `.env.example`). Sin ella se genera una en
+  `apps/api/data/password.txt`. Cambiarla cierra las sesiones abiertas.
+- Datos en `apps/api/data/` (fuera del repositorio): `estado.json` y 14 copias diarias en `copias/`.
+- Logins fijos: `apps/api/data/logins.json` (`["nombre", "otro"]`). Se pueden añadir más desde **Editor**.
 
-Al **Guardar** se escriben en la fila de la estación el modelo, el serial, las comprobaciones, la fecha, quién, y los
-tickets y comentarios que no estén vacíos. Solo cambia esa pestaña; el resto del archivo se copia tal cual.
+## Publicar en un VPS
 
-- Si el Excel está abierto en el escritorio, no se puede escribir: la revisión queda pendiente y aparece
-  **⤒ Enviar al Excel**.
-- No escribe si la estación no está en el Excel o si la hoja ya tiene una revisión más reciente.
-- Lo anterior se puede recuperar con el historial de versiones de SharePoint.
+```bash
+npm ci && npm run build
+cp apps/api/.env.example apps/api/.env   # poner APP_PASSWORD, FLOW_URL y TRUST_PROXY=1
+npm start                                 # API y front en 127.0.0.1:3001
+```
+
+Delante tiene que ir un proxy con **HTTPS** (Caddy, nginx, Traefik) hacia ese puerto: sin él la contraseña viaja en
+claro. Copiar `logins.json` a `apps/api/data/` y hacer copia de seguridad de esa carpeta.
+
+> Con datos reales, el servidor guarda seriales y logins de la empresa. Consultar antes con IT.
+
+## Enviar al Excel de SharePoint
+
+El servidor manda cada revisión a un flujo de Power Automate, que ejecuta un script en el Excel. **Sin probar todavía
+con un flujo real.**
+
+1. En Excel online: **Automatizar → Nuevo script**, pegar `flujo/escribir-revisiones.ts` y guardarlo.
+2. En Power Automate, flujo nuevo con el disparador **Cuando se recibe una solicitud de webhook de Teams**, con acceso
+   **Cualquiera**.
+3. Acción **Excel Online (Business) → Ejecutar script**: elegir el archivo y el script; en `datos`, la expresión
+   `string(triggerBody())`.
+4. Guardar, copiar la dirección del disparador en `FLOW_URL` y reiniciar el servidor.
+
+La dirección es la única protección del flujo: no compartirla ni subirla al repositorio.
+
+- Solo va en un sentido: los cambios hechos a mano en el Excel llegan a la app al **Importar** el archivo.
+- «Todo enviado» significa que el flujo lo ha recibido. Lo que escribió (o no) sale en el historial de ejecuciones.
+- El script no escribe si la estación no está o si la hoja tiene una revisión más reciente. Borrar en la app no borra
+  del Excel.
 
 ## Uso
 
-1. **Conectar Excel** (o **Importar** una copia, solo para leer). El mapa ya está fijo; el Excel pone los datos.
+1. **Importar** el Excel de estaciones (`.xlsx`, todas las pestañas). El mapa ya está fijo; el Excel pone los datos.
 2. Elige la **planta** arriba y tu login.
 3. Escribe la estación o pulsa en el mapa. Lo último que se sabe de ella aparece en gris: **Tab** lo acepta y pasa
    al campo siguiente. Si escribes encima, manda lo que escribes.
@@ -46,8 +71,8 @@ tickets y comentarios que no estén vacíos. Solo cambia esa pestaña; el resto 
 **Estado global** resume todas las plantas: con problemas (algún «No» o un serial que cambió), pendientes (sin revisión
 este año) y correctas.
 
-El historial y la hoja importada se guardan en el navegador. **Editor → Copia de seguridad** y **Restaurar copia** los
-mueven a otro.
+El historial y la hoja importada se guardan en el servidor. **Editor → Copia de seguridad** lo descarga todo y
+**Restaurar copia** añade lo que falte.
 
 ## Cambiar la secuencia
 

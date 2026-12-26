@@ -2,6 +2,12 @@
 // se edita esta lista (y su imagen en public/codigos) y le llega a todo el mundo.
 //   tipo    normal | alarm (los de alarma se saltan con «Estación con Windows»)
 //   fisico  el código se lee de la base real; la imagen solo enseña dónde está
+// Versiones redibujadas de códigos 2D (misma rejilla que la foto, comprobada con su corrección de errores).
+// Se usan con «Códigos limpios»; los de barras se limpian solos al vuelo (measureBars)
+export const LIMPIOS = {
+  '/codigos/01-qr-inicial.png': '/codigos/01-qr-inicial.svg'
+};
+
 export const PASOS = [
   { name: 'QR inicial (autoenter + idioma)', cmd: '', kind: 'normal', img: '01-qr-inicial.png' },
   { name: 'Código de la base', cmd: '', kind: 'normal', img: '02-base.png', fisico: true },

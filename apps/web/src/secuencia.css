@@ -85,6 +85,7 @@ main { padding: 24px 0 80px; }
   box-shadow: var(--shadow-sm); display: grid; place-items: center; cursor: grab; font-size: 16px; color: var(--c-muted); }
 .tag.skip { background: var(--c-soft); color: var(--c-muted); }
 .clean-pill { position: absolute; top: 12px; left: 12px; margin-top: 34px; padding: 3px 9px; border-radius: 999px; background: var(--c-ink); color: #fff; font-size: 11px; font-weight: 600; }
+.media img[src$=".svg"] { width: 100%; height: 100%; }
 .card.skipped .media img, .card.skipped .empty { opacity: .4; }
 .actions { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
 .info { padding: 10px 4px 0; display: flex; flex-direction: column; gap: 4px; }

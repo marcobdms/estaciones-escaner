@@ -2,7 +2,7 @@ import CATALOG from './estaciones.js';
 import { parseCSV, readXlsx } from './excel.js';
 import { QUESTIONS, TICKET_KEYS, analizarHoja, cambiosPara, cell, excelDate, fixDate, stationKey } from './hoja.js';
 import { patchXlsx } from './escribir.js';
-import * as conexion from './conexion.js';
+import * as servidor from './servidor.js';
 
 (function () {
   'use strict';
@@ -14,7 +14,7 @@ import * as conexion from './conexion.js';
 
   function defaults() {
     return {
-      lists: { logins: [], models: ['Antiguo', 'Nuevo'], sides: ['A', 'B', 'Otra'] }, // logins: desde Editor (no van al repo)
+      lists: { logins: [], models: ['Antiguo', 'Nuevo'], sides: ['A', 'B', 'Otra'] }, // logins: los añadidos en el Editor
       floor: FLOORS[0],
       login: '',
       zone: '',
@@ -22,6 +22,9 @@ import * as conexion from './conexion.js';
       records: [],   // historial de revisiones: una estación puede tener varias
       sheets: {},    // hoja importada por planta: { pre, hdrRows, headers, rows, map, questions, file, at }
       drafts: {},    // ficha a medias por planta: no se pierde al cambiar de planta ni al recargar
+      fijos: [],     // logins fijos, los da el servidor
+      rev: null,     // versión del historial común que tiene este navegador (null: nunca sincronizado)
+      cola: [],      // cambios hechos aquí que el servidor aún no tiene
       view: 'trabajo',
       mapSide: 'all', mapFilter: 'all', mapDate: 'any', mapFrom: '', mapTo: ''
     };
@@ -58,6 +61,8 @@ import * as conexion from './conexion.js';
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { toast('No se pudo guardar en el navegador (¿lleno?). Haz una copia de seguridad.'); }
   }
+
+  function logins() { return state.fijos.concat(state.lists.logins.filter(function (l) { return state.fijos.indexOf(l) < 0; })); }
 
   // ---------- Utilidades ----------
   var $ = function (id) { return document.getElementById(id); };
@@ -283,7 +288,7 @@ import * as conexion from './conexion.js';
     var sided = floorHasSides(state.floor);
     if (!sided) state.side = 'Otra';
     $('login').innerHTML = '<option value="">— Elige tu login —</option>' +
-      state.lists.logins.map(function (l) { return '<option' + (l === state.login ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join('');
+      logins().map(function (l) { return '<option' + (l === state.login ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join('');
     $('sideChips').classList.toggle('hidden', !sided);
     choiceGroup($('sideChips'), state.lists.sides.map(function (s) { return { v: s }; }), state.side, '', function (s) {
       setStation(function () { state.side = s; });
@@ -372,7 +377,7 @@ import * as conexion from './conexion.js';
     $('histList').innerHTML = items.map(function (it) {
       var bad = problemsOf(it, floorQuestions()), tickets = it.tickets.filter(Boolean);
       return '<div class="h-item"><div class="h-head"><b>' + esc(it.fecha || 'sin fecha') + '</b> <span>' + esc(it.login) + '</span>' +
-        '<span class="pill ' + (it.rec ? 'app' : 'none') + '">' + (it.rec ? (it.rec.porEnviar ? 'app · sin enviar' : 'app') : 'Excel') + '</span></div>' +
+        '<span class="pill ' + (it.rec ? 'app' : 'none') + '">' + (it.rec ? (it.rec.excel === 'pendiente' ? 'app · pendiente de Excel' : 'app') : 'Excel') + '</span></div>' +
         '<div class="sn">' + esc(it.serial || 'sin serial') + (it.modelo ? ' · ' + esc(it.modelo) : '') + '</div>' +
         (bad.length ? '<div class="h-bad">' + esc(bad.join(' · ')) + '</div>' : '') +
         (tickets.length ? '<div>Tickets: ' + esc(tickets.join(', ')) + '</div>' : '') +
@@ -430,16 +435,16 @@ import * as conexion from './conexion.js';
       ticket1: form.ticket1.trim(), ticket2: form.ticket2.trim(), ticket3: form.ticket3.trim(), comentario: form.comment.trim(), ts: old ? old.ts : Date.now()
     };
     qs.forEach(function (q) { rec[q.key] = form.answers[q.key]; });
-    rec.porEnviar = true;
 
     var today = old ? [] : history(state.floor, st).filter(function (r) { return r.fecha === rec.fecha; });
     if (today.length && !confirm(st + ' ya tiene una revisión de hoy. ¿Reemplazarla?')) return;
     state.records = state.records.filter(function (r) { return today.indexOf(r) < 0 && r.id !== rec.id; });
     state.records.push(rec);
+    var cambios = today.filter(function (r) { return r.id !== rec.id; }).map(function (r) { return { t: 'del', id: r.id }; }).concat({ t: 'rec', rec: rec });
     toast((old ? 'Actualizada ' : 'Guardada ') + st);
     editingId = null; form = emptyForm(); fillInputs(); renderAll();
     $('number').focus();
-    if (excel.listo) enviar([rec]);
+    cambiar(cambios);
   });
   $('btnClear').addEventListener('click', function () {
     if (isDirty() && !confirm('¿Limpiar la ficha? Se pierde lo que no hayas guardado.')) return;
@@ -460,10 +465,11 @@ import * as conexion from './conexion.js';
   }
   function deleteRecord(id) {
     var r = findRec(id);
-    if (!r || !confirm('¿Borrar la revisión de ' + r.estacion + ' del ' + r.fecha + '?' + (excel.listo && !r.porEnviar ? ' Lo que ya está escrito en el Excel no se deshace.' : ''))) return;
+    if (!r || !confirm('¿Borrar la revisión de ' + r.estacion + ' del ' + r.fecha + '? Se borra para todos.' + (r.excel === 'enviado' ? ' Lo que ya está en el Excel no se deshace.' : ''))) return;
     state.records = state.records.filter(function (x) { return x.id !== r.id; });
     if (editingId === r.id) { editingId = null; form = emptyForm(); fillInputs(); }
     renderAll();
+    cambiar([{ t: 'del', id: r.id }]);
   }
   $('histList').addEventListener('click', function (e) {
     var ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
@@ -530,7 +536,7 @@ import * as conexion from './conexion.js';
     $('globalView').classList.toggle('hidden', state.view !== 'global');
     $('seqView').classList.toggle('hidden', state.view !== 'secuencia');
     $('tip').classList.add('hidden');
-    renderExcel();
+    renderEstado();
   }
   function renderAll() {
     renderTop(); renderForm(); renderList();
@@ -929,19 +935,22 @@ import * as conexion from './conexion.js';
     var finish = function (msg) { cache = {}; listSig = ''; restoreDraft(); renderAll(); toast(msg); };
     if (/\.xlsx$/i.test(f.name)) {
       f.arrayBuffer().then(readXlsx).then(function (sheets) {
-        var done = [], skipped = [];
+        var done = [], skipped = [], plantas = [];
         sheets.forEach(function (s) {
           var floor = FLOORS.filter(function (fl) { return zoneKey(fl) === zoneKey(s.name); })[0];
           var err = floor ? importRows(s.rows, f.name, floor) : 'no es una planta';
-          if (err) skipped.push(s.name); else done.push(floor + ' (' + state.sheets[floor].rows.length + ')');
+          if (err) skipped.push(s.name); else { done.push(floor + ' (' + state.sheets[floor].rows.length + ')'); plantas.push(floor); }
         });
+        cambiar(plantas.map(hojaOp));
         finish(done.length ? 'Cargadas: ' + done.join(', ') + (skipped.length ? ' · Sin usar: ' + skipped.join(', ') : '') : 'Ninguna pestaña coincide con las plantas');
       }).catch(function (x) { toast('No se pudo leer el Excel: ' + x.message); });
     } else {
       var r = new FileReader();
       r.onload = function () {
         var err = importRows(parseCSV(String(r.result)), f.name, state.floor);
-        if (err) toast('CSV no válido: ' + err); else finish(state.sheets[state.floor].rows.length + ' filas cargadas en ' + state.floor);
+        if (err) { toast('CSV no válido: ' + err); return; }
+        cambiar([hojaOp(state.floor)]);
+        finish(state.sheets[state.floor].rows.length + ' filas cargadas en ' + state.floor);
       };
       r.readAsText(f, 'utf-8');
     }
@@ -950,7 +959,7 @@ import * as conexion from './conexion.js';
   // ---------- Editor ----------
   function lines(v) { return v.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean); }
   $('btnEditor').addEventListener('click', function () {
-    $('edLogins').value = state.lists.logins.join('\n');
+    $('edLogins').value = logins().join('\n');
     $('edModels').value = state.lists.models.join('\n');
     var names = Object.keys(state.sheets);
     $('sheetInfo').textContent = names.length ? 'Hojas importadas: ' + names.map(function (n) { return n + ' (' + state.sheets[n].rows.length + ' filas, ' + state.sheets[n].file + ', ' + state.sheets[n].at + ')'; }).join(' · ') : 'No hay hojas importadas.';
@@ -958,17 +967,21 @@ import * as conexion from './conexion.js';
   });
   $('edCancel').addEventListener('click', function () { $('editor').close(); });
   $('edSave').addEventListener('click', function () {
-    state.lists.logins = lines($('edLogins').value);
+    var fijos = state.fijos.map(function (l) { return l.toLowerCase(); }); // los fijos no se pueden quitar desde aquí
+    state.lists.logins = lines($('edLogins').value).filter(function (l) { return fijos.indexOf(l.toLowerCase()) < 0; });
     state.lists.models = lines($('edModels').value);
-    if (state.lists.logins.indexOf(state.login) < 0) state.login = '';
+    if (logins().indexOf(state.login) < 0) state.login = '';
     $('editor').close(); renderAll(); toast('Listas guardadas');
+    cambiar([{ t: 'lists', lists: listasComunes() }]);
   });
   $('btnClearFloor').addEventListener('click', function () {
     var n = floorRecords().length;
     if (!n) { toast('No hay revisiones en ' + state.floor); return; }
-    if (confirm('¿Borrar las ' + n + ' revisiones de ' + state.floor + '? Haz antes una copia de seguridad si las necesitas.')) {
+    if (confirm('¿Borrar las ' + n + ' revisiones de ' + state.floor + ' PARA TODOS? Haz antes una copia de seguridad si las necesitas.')) {
+      var borradas = floorRecords().map(function (r) { return { t: 'del', id: r.id }; });
       state.records = state.records.filter(function (r) { return r.floor !== state.floor; });
       editingId = null; renderAll(); toast('Revisiones borradas');
+      cambiar(borradas);
     }
   });
   $('btnBackup').addEventListener('click', function () {
@@ -981,125 +994,121 @@ import * as conexion from './conexion.js';
     r.onload = function () {
       try {
         var s = JSON.parse(r.result); if (!s || !Array.isArray(s.records)) throw 0;
-        if (!confirm('Restaurar sustituye todo lo de este navegador (' + state.records.length + ' revisiones). ¿Continuar?')) return;
-        adopt(s); $('editor').close(); listSig = ''; restoreDraft(); renderAll(); toast('Copia restaurada');
+        if (!confirm('¿Añadir al historial común lo que falte de esta copia (' + s.records.length + ' revisiones)? No borra ni cambia lo que ya hay, ni se envía al Excel.')) return;
+        cambiar(subida(s));
+        $('editor').close(); toast('Copia añadida al historial');
       } catch (x) { toast('Archivo no válido'); }
     };
     r.readAsText(f); e.target.value = '';
   });
 
-  // ---------- Excel compartido (archivo sincronizado con OneDrive) ----------
-  var excel = { handle: null, listo: false, modificado: 0, cola: Promise.resolve() };
-  function pendientes() { return state.records.filter(function (r) { return r.porEnviar; }); }
-  function renderExcel() {
-    var b = $('btnExcel'), n = pendientes().length;
-    b.textContent = excel.listo ? '✓ Excel conectado' : excel.handle ? '🔗 Reconectar Excel' : '🔗 Conectar Excel';
-    b.title = excel.handle ? excel.handle.name + (excel.listo ? ' · clic para elegir otro' : '') : 'Elige el Excel sincronizado con OneDrive';
-    b.classList.toggle('connected', excel.listo);
-    $('btnEnviar').classList.toggle('hidden', !(excel.handle && n));
-    $('btnEnviar').textContent = '⤒ Enviar al Excel (' + n + ')';
-    $('btnImport').classList.toggle('hidden', excel.listo);
+  // ---------- Historial común (apps/api) ----------
+  var flujo = null, enLinea = true, enviando = false, otraVez = false, sinSesion = false;
+
+  function hojaOp(floor) { return { t: 'sheet', floor: floor, sheet: state.sheets[floor] }; }
+  function listasComunes() { return { logins: state.lists.logins, models: state.lists.models }; }
+  // Todo lo de un estado guardado (copia o datos previos del navegador): solo añade lo que falte
+  function subida(s) {
+    var ops = (s.records || []).map(function (r) { return { t: 'rec', rec: r, sinExcel: true }; });
+    Object.keys(s.sheets || {}).forEach(function (f) { ops.push({ t: 'sheet', floor: f, sheet: s.sheets[f], soloSiFalta: true }); });
+    return ops;
   }
-  // Carga las pestañas de las plantas. Devuelve cuántas ha encontrado
-  function cargarPestanas(sheets, fileName) {
-    var n = 0;
-    sheets.forEach(function (s) {
-      var floor = FLOORS.filter(function (fl) { return zoneKey(fl) === zoneKey(s.name); })[0];
-      if (floor && !importRows(s.rows, fileName, floor)) n++;
+  function cambiar(ops) {
+    if (!ops.length) return;
+    state.cola = state.cola.concat(ops); save(); renderEstado(); sincronizar();
+  }
+  // Lo del servidor manda; encima se repone lo que aún no se ha podido subir
+  function aplicar(s) {
+    flujo = s.flujo;
+    if (!s.records) return false;
+    state.rev = s.rev; state.records = s.records; state.sheets = s.sheets; state.fijos = s.fijos;
+    state.lists.logins = s.lists.logins; state.lists.models = s.lists.models;
+    state.cola.forEach(function (op) {
+      if (op.t === 'del') state.records = state.records.filter(function (r) { return r.id !== op.id; });
+      else if (op.t === 'rec' && !op.sinExcel) state.records = state.records.filter(function (r) { return r.id !== op.rec.id; }).concat(op.rec);
+      else if (op.t === 'sheet' && !op.soloSiFalta) state.sheets[op.floor] = op.sheet;
+      else if (op.t === 'lists') { state.lists.logins = op.lists.logins; state.lists.models = op.lists.models; }
     });
-    if (n) { cache = {}; listSig = ''; }
-    return n;
+    cache = {}; listSig = '';
+    if (editingId && !findRec(editingId)) editingId = null;
+    return true;
   }
-  function refrescar() {
-    return excel.handle.getFile().then(function (file) {
-      return file.arrayBuffer().then(readXlsx).then(function (sheets) {
-        if (!cargarPestanas(sheets, file.name)) throw new Error('ese Excel no tiene las pestañas de las plantas');
-        excel.modificado = file.lastModified; excel.listo = true;
-        renderAll();
-      });
-    });
-  }
-  function motivo(e) {
-    if (e && (e.name === 'NoModificationAllowedError' || e.name === 'InvalidStateError')) return 'el archivo está abierto o bloqueado. Ciérralo en Excel';
-    if (e && e.name === 'NotFoundError') return 'no encuentro el archivo. Vuelve a conectarlo';
-    if (e && e.name === 'NotAllowedError') return 'falta el permiso para escribir. Pulsa «Reconectar Excel»';
-    return (e && e.message) || String(e);
-  }
-  // Escribe las revisiones en el archivo, releyéndolo justo antes. De una en una
-  function enviar(recs) {
-    excel.cola = excel.cola.then(function () { return escribirRevisiones(recs); }).catch(function (e) {
-      toast('Guardado aquí, pero no en el Excel: ' + motivo(e)); renderAll();
-    });
-    return excel.cola;
-  }
-  async function escribirRevisiones(recs) {
-    var file = await excel.handle.getFile(), bytes = new Uint8Array(await file.arrayBuffer());
-    var sheets = await readXlsx(bytes.buffer), escritas = [], fuera = [], enviadas = 0;
-    recs = recs.filter(function (r) { return r.porEnviar && findRec(r.id) === r; }).sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
-    // una a una sobre los mismos bytes: si dos revisiones son de la misma estación, queda la última
-    for (var rec of recs) {
-      var sheet = sheets.find(function (s) { return zoneKey(s.name) === zoneKey(rec.floor); });
-      var hoja = sheet && analizarHoja(sheet.rows);
-      var res = !hoja || hoja.error ? { error: 'no encuentro la pestaña ' + rec.floor } : cambiosPara(hoja, sheet.rows, rec);
-      if (res.error) { fuera.push({ rec: rec, error: res.error }); continue; }
-      if (res.cells.length) {
-        bytes = await patchXlsx(bytes, { [sheet.path]: res.cells });
-        sheets = await readXlsx(bytes.slice().buffer);
-      }
-      escritas.push(rec);
+  async function sincronizar() {
+    if (sinSesion) return;
+    if (enviando) { otraVez = true; return; }
+    enviando = true;
+    try {
+      // Primera vez en este navegador: lo que ya tuviera se sube al historial común
+      if (state.rev == null) { state.cola = subida(state).concat(state.cola); state.rev = -1; }
+      var n = state.cola.length, s;
+      if (n) {
+        s = await servidor.mandar(state.cola.slice(0, n));
+        state.cola = state.cola.slice(n);
+        if (s.rechazadas) toast(s.rechazadas + ' cambios no válidos: no se han guardado');
+      } else s = await servidor.leer(state.rev);
+      enLinea = true;
+      if (aplicar(s)) renderAll();
+      save();
+    } catch (e) {
+      if (e.status === 401) pedirClave();
+      else { enLinea = false; if (e.status) toast('El servidor no ha guardado los cambios: ' + e.message); }
     }
-    if (escritas.length) {
-      if ((await excel.handle.getFile()).lastModified !== file.lastModified) throw new Error('el archivo ha cambiado mientras se escribía. Pulsa «Enviar al Excel»');
-      await conexion.escribir(excel.handle, bytes);
-      escritas.forEach(function (r) { r.porEnviar = false; });
-      enviadas = escritas.length;
-    }
-    // lo que el Excel no admite deja de estar pendiente: se avisa y se queda en el historial de la app
-    fuera.forEach(function (f) { f.rec.porEnviar = false; });
-    save();
-    await refrescar();
-    toast(fuera.length ? 'No escrito en el Excel: ' + fuera.map(function (f) { return f.rec.estacion + ' (' + f.error + ')'; }).join(', ')
-      : enviadas === 1 ? 'Escrito en el Excel: ' + escritas[0].estacion : 'Escritas ' + enviadas + ' revisiones en el Excel');
+    enviando = false;
+    renderEstado();
+    if (otraVez) { otraVez = false; sincronizar(); }
+  }
+  function renderEstado() {
+    var b = $('btnExcel'), texto, titulo = '';
+    if (!enLinea) { texto = '⚠ Sin conexión' + (state.cola.length ? ' · ' + state.cola.length + ' sin subir' : ''); titulo = 'Se guarda aquí y se sube al volver la conexión'; }
+    else if (!flujo || !flujo.activo) { texto = 'Excel sin configurar'; titulo = 'El historial se guarda en el servidor; no se envía al Excel'; }
+    else if (flujo.pendientes) { texto = '⤒ Excel: ' + flujo.pendientes + (flujo.pendientes === 1 ? ' pendiente' : ' pendientes'); titulo = flujo.error || 'Clic para reintentar'; }
+    else { texto = '✓ Todo enviado'; titulo = 'Entregado al flujo. Si escribió en el Excel se ve en el historial de Power Automate'; }
+    b.textContent = texto; b.title = titulo;
+    b.classList.toggle('connected', !!(enLinea && flujo && flujo.activo && !flujo.pendientes));
   }
   $('btnExcel').addEventListener('click', async function () {
-    if (!conexion.compatible()) { toast('Este navegador no puede escribir archivos. Usa Chrome o Edge'); return; }
+    if (!enLinea || !flujo || !flujo.activo) { await sincronizar(); toast($('btnExcel').title || 'Sincronizado'); return; }
     try {
-      // Con un archivo ya elegido, el primer clic solo pide permiso; conectado, permite elegir otro
-      var handle = excel.handle && !excel.listo ? excel.handle : await conexion.elegir();
-      if (!(await conexion.pedirPermiso(handle))) { toast('Sin permiso no se puede escribir en el Excel'); return; }
-      var antes = excel.handle;
-      excel.handle = handle; excel.listo = false;
-      try { await refrescar(); } catch (e) { excel.handle = antes; throw e; }
-      await conexion.recordar(handle);
-      toast('Conectado a ' + handle.name + '. Al guardar se escribe en él');
-    } catch (e) {
-      if (e && e.name !== 'AbortError') toast('No se pudo conectar: ' + motivo(e));
-      renderExcel();
-    }
+      aplicar(await servidor.reenviar()); renderAll();
+      toast(flujo.pendientes ? 'Quedan ' + flujo.pendientes + ' sin enviar: ' + (flujo.error || 'reintentando') : 'Todo entregado al flujo');
+    } catch (e) { if (e.status === 401) pedirClave(); else toast(motivo(e)); }
   });
-  $('btnEnviar').addEventListener('click', async function () {
-    var recs = pendientes();
-    if (!recs.length || !excel.handle) return;
-    if (!(await conexion.pedirPermiso(excel.handle))) return;
-    if (!confirm('¿Escribir ' + recs.length + ' revisiones en ' + excel.handle.name + '?\n' + recs.map(function (r) { return r.estacion + ' · ' + r.fecha; }).slice(0, 12).join('\n'))) return;
-    excel.listo = true;
-    enviar(recs);
+  function motivo(e) { return (e && e.message) || String(e); }
+
+  function pedirClave() {
+    sinSesion = true;
+    var d = $('entrarDlg');
+    if (!d.open) { $('clave').value = ''; $('claveError').textContent = ''; d.showModal(); }
+  }
+  $('entrarDlg').addEventListener('cancel', function (e) { e.preventDefault(); });
+  // Chrome cierra el diálogo con un segundo Escape aunque se cancele el primero
+  $('entrarDlg').addEventListener('close', function () { if (sinSesion) this.showModal(); });
+  $('entrarForm').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    try {
+      await servidor.entrar($('clave').value);
+      sinSesion = false; $('entrarDlg').close(); $('clave').value = '';
+      await sincronizar();
+    } catch (x) { $('claveError').textContent = motivo(x); }
   });
-  // Al volver a la ventana se releen los cambios de otras personas
-  window.addEventListener('focus', function () {
-    if (!excel.listo) return;
-    excel.cola = excel.cola.then(function () { return excel.handle.getFile(); })
-      .then(function (f) { if (f.lastModified !== excel.modificado) return refrescar(); })
-      .catch(function () {});
+  $('btnSalir').addEventListener('click', async function () {
+    await sincronizar();
+    if (state.cola.length && !confirm('Hay ' + state.cola.length + ' cambios sin subir y se perderán. ¿Salir?')) return;
+    try { await servidor.salir(); } catch (e) { toast('No se pudo salir: ' + motivo(e)); return; }
+    // En este navegador no queda nada del historial
+    var vacio = defaults();
+    ['records', 'sheets', 'drafts', 'fijos', 'rev', 'cola', 'lists', 'login'].forEach(function (k) { state[k] = vacio[k]; });
+    form = emptyForm(); editingId = null; cache = {}; listSig = ''; fillInputs(); save(); renderAll();
+    pedirClave();
   });
 
+  // Cambios de otras personas: cada 20 s con la pestaña a la vista y al volver a ella
+  setInterval(function () { if (!document.hidden) sincronizar(); }, 20000);
+  window.addEventListener('focus', sincronizar);
+
   load();
+  if (state.rev != null) state.rev = -1; // al abrir se lee todo de nuevo
   restoreDraft();
   renderAll();
-  // Si ya se eligió un archivo otro día, se recupera solo
-  conexion.recordado().then(async function (handle) {
-    if (!handle) return;
-    excel.handle = handle; renderExcel();
-    if (await conexion.conPermiso(handle)) await refrescar();
-  }).catch(function (e) { toast('No se pudo leer el Excel conectado: ' + motivo(e)); });
+  sincronizar();
 })();
