@@ -11,52 +11,53 @@
 <body>
 
 <main>
-  <div class="head">
-    <h1>Revisión</h1>
-    <p id="count"></p>
-  </div>
-
   <div class="toolbar">
+    <h1>Estaciones</h1>
+    <select class="floor-sel" id="floorSel" aria-label="Planta"></select>
     <div class="chips" id="viewChips" role="group" aria-label="Vista"></div>
-    <div class="chips" id="floorChips" role="group" aria-label="Planta"></div>
     <span class="spacer"></span>
+    <span class="count" id="count"></span>
     <button class="chip" id="btnSearch" title="Buscar estación (Ctrl+K)" aria-expanded="false" aria-controls="searchPop">⌕ Buscar</button>
+    <button class="chip" id="btnExcel">🔗 Conectar Excel</button>
+    <button class="chip primary hidden" id="btnEnviar"></button>
     <button class="chip" id="btnImport" title="Excel de estaciones (todas las pestañas) o CSV de la pestaña de esta planta">⤒ Importar</button>
     <button class="chip" id="btnEditor">✎ Editor</button>
   </div>
 
-  <div class="layout" id="fichaView">
+  <div class="work" id="workView">
     <!-- Ficha -->
-    <section class="panel" aria-label="Ficha de estación">
-      <h2>Ficha</h2>
-      <p class="sub" id="sheetState"></p>
-
+    <section class="ficha" id="ficha" aria-label="Ficha de estación">
       <div class="field">
         <span class="label">Revisado por</span>
         <select class="text" id="login"></select>
       </div>
 
       <div class="field">
-        <span class="label">Zona</span>
-        <div class="chips" id="zoneChips"></div>
-      </div>
-
-      <div class="field">
-        <span class="label">Lado y número de estación</span>
+        <span class="label">Estación</span>
         <div class="station-row">
-          <div class="chips" id="sideChips"></div>
+          <div class="chips" id="sideChips" role="group" aria-label="Lado"></div>
           <input class="text mono" id="number" list="stationList" inputmode="numeric" autocomplete="off" placeholder="2310" aria-label="Número de estación">
           <datalist id="stationList"></datalist>
-          <div class="station-big" id="stationBig">—<small id="stationZone"></small></div>
         </div>
-        <div class="expected hidden" id="expected">Serial en la hoja <b id="expectedSn"></b><span id="expectedExtra"></span></div>
+        <div class="station-head">
+          <div><b id="stationName">—</b><small id="stationZone"></small></div>
+          <span class="pill hidden" id="stationPill"></span>
+        </div>
+        <label class="zone-field hidden" id="zoneField">Zona <select class="text" id="zoneSel"></select></label>
+        <p class="note hidden" id="stationNote"></p>
+        <details class="hist hidden" id="hist">
+          <summary tabindex="-1" id="histTitle">Historial</summary>
+          <div id="histList"></div>
+        </details>
       </div>
 
       <div class="field">
         <span class="label">S/N del escáner</span>
-        <input class="text mono" id="serial" autocomplete="off" spellcheck="false" placeholder="SERIAL COMPLETO" aria-label="Número de serie">
+        <div class="sug-wrap">
+          <input class="text mono" id="serial" autocomplete="off" spellcheck="false" aria-label="Número de serie">
+          <button type="button" class="use" tabindex="-1" title="Usar la sugerencia">Tab ↹</button>
+        </div>
         <div class="match" id="match"></div>
-        <button class="chip" id="btnConfigurar" type="button" style="margin-top:10px">▶ Configurar escáner</button>
       </div>
 
       <div class="field">
@@ -68,55 +69,58 @@
 
       <div class="field">
         <span class="label">Tickets</span>
-        <div class="three">
-          <input class="text" id="ticket1" autocomplete="off" placeholder="Ticket 1">
-          <input class="text" id="ticket2" autocomplete="off" placeholder="Ticket 2">
-          <input class="text" id="ticket3" autocomplete="off" placeholder="Ticket 3">
+        <div class="tickets">
+          <div class="sug-wrap"><input class="text" id="ticket1" autocomplete="off" aria-label="Ticket 1"><button type="button" class="use" tabindex="-1">Tab ↹</button></div>
+          <div class="sug-wrap"><input class="text" id="ticket2" autocomplete="off" aria-label="Ticket 2"><button type="button" class="use" tabindex="-1">Tab ↹</button></div>
+          <div class="sug-wrap"><input class="text" id="ticket3" autocomplete="off" aria-label="Ticket 3"><button type="button" class="use" tabindex="-1">Tab ↹</button></div>
         </div>
       </div>
 
       <div class="field">
         <span class="label">Comentarios</span>
-        <textarea class="text" id="comment" rows="2" placeholder="Base suelta, escáner cambiado, etiqueta ilegible…"></textarea>
-      </div>
-
-      <div class="field">
-        <span class="label">Fecha de revisión</span>
-        <span class="date" id="today"></span>
+        <div class="sug-wrap">
+          <textarea class="text" id="comment" rows="2" aria-label="Comentarios"></textarea>
+          <button type="button" class="use" tabindex="-1">Tab ↹</button>
+        </div>
       </div>
 
       <div class="actions">
-        <button class="chip big primary" id="btnSave">Guardar y siguiente</button>
-        <button class="chip big" id="btnClear">Limpiar</button>
+        <button class="chip primary" id="btnSave">Guardar y siguiente</button>
+        <button class="chip" id="btnClear">Limpiar</button>
+        <button class="chip" id="btnConfigurar" type="button">▶ Configurar escáner</button>
       </div>
+      <p class="date-line">Fecha de revisión <span id="today"></span></p>
     </section>
 
-    <!-- Revisiones -->
-    <section class="panel" aria-label="Revisiones de esta planta">
-      <h2 id="listTitle">Revisiones</h2>
-      <p class="sub">Mismas columnas que la hoja. Clic en una fila para corregirla. Todo se guarda en este navegador.</p>
-      <div class="table-wrap"><table id="list"></table></div>
+    <!-- Mapa e historial de la planta -->
+    <section class="work-main" id="workMain" aria-label="Mapa de la planta">
+      <div class="map-bar">
+        <div class="chips" id="mapFilterChips" role="group" aria-label="Estado"></div>
+        <span class="spacer"></span>
+        <div class="chips" id="mapSideChips" role="group" aria-label="Lado"></div>
+        <button class="chip" id="btnFilters" aria-expanded="false" aria-controls="mapFilters">Fechas</button>
+      </div>
+      <div class="map-filters hidden" id="mapFilters">
+        <div class="map-filter-row">
+          <span class="label">Fecha de revisión</span>
+          <div class="chips" id="mapDateChips" role="group" aria-label="Fecha de revisión"></div>
+          <label class="date-in">Desde <input type="date" id="dateFrom"></label>
+          <label class="date-in">Hasta <input type="date" id="dateTo"></label>
+        </div>
+      </div>
+      <div class="map" id="map"></div>
+      <div class="map-lists" id="mapLists"></div>
+      <details class="map-sec">
+        <summary id="listTitle">Revisiones guardadas</summary>
+        <p class="sub">Clic en una fila para corregirla. Todo se guarda en este navegador.</p>
+        <div class="table-wrap"><table id="list"></table></div>
+      </details>
     </section>
   </div>
 
-  <!-- Mapa -->
-  <section class="map-wrap hidden" id="mapView" aria-label="Mapa de la planta">
-    <div class="map-bar">
-      <div class="chips" id="mapSideChips" role="group" aria-label="Lado"></div>
-      <span class="spacer"></span>
-      <button class="chip" id="btnFilters" aria-expanded="false" aria-controls="mapFilters">Filtros</button>
-    </div>
-    <div class="map-filters hidden" id="mapFilters">
-      <div class="chips" id="mapFilterChips" role="group" aria-label="Estado"></div>
-      <div class="map-filter-row">
-        <span class="label">Fecha de revisión</span>
-        <div class="chips" id="mapDateChips" role="group" aria-label="Fecha de revisión"></div>
-        <label class="date-in">Desde <input type="date" id="dateFrom"></label>
-        <label class="date-in">Hasta <input type="date" id="dateTo"></label>
-      </div>
-    </div>
-    <div class="map" id="map"></div>
-    <div class="map-lists" id="mapLists"></div>
+  <!-- Estado de todas las plantas -->
+  <section class="global hidden" id="globalView" aria-label="Estado global">
+    <div id="globalBody"></div>
   </section>
 
   <!-- Secuencia de escáneres: página propia (secuencia.html) para no mezclar estilos -->
@@ -130,16 +134,13 @@
   <input class="text" id="searchInput" autocomplete="off" spellcheck="false" placeholder="B-3217, b3217, 3217, psafe3…" aria-label="Estación">
   <div class="search-res" id="searchRes"></div>
 </div>
-<dialog id="stDlg"><div class="dlg" id="stBody"></div></dialog>
 
 <dialog id="editor">
   <div class="dlg">
     <h2>Editor</h2>
-    <p class="sub">Una opción por línea. Se guardan en este navegador. Con hoja importada, las zonas salen de la hoja.</p>
+    <p class="sub">Una opción por línea. Se guardan en este navegador. Plantas, zonas y estaciones son fijas.</p>
     <div class="dlg-grid">
       <label><span class="label">Logins</span><textarea id="edLogins"></textarea></label>
-      <label><span class="label">Zonas (sin hoja)</span><textarea id="edZones"></textarea></label>
-      <label><span class="label">Plantas (pestañas)</span><textarea id="edFloors"></textarea></label>
       <label><span class="label">Modelos</span><textarea id="edModels"></textarea></label>
     </div>
     <div class="sheet-info" id="sheetInfo"></div>

@@ -1,69 +1,52 @@
+import CATALOG from './estaciones.js';
+import { parseCSV, readXlsx } from './excel.js';
+import { QUESTIONS, TICKET_KEYS, analizarHoja, cambiosPara, cell, excelDate, fixDate, stationKey } from './hoja.js';
+import { patchXlsx } from './escribir.js';
+import * as conexion from './conexion.js';
+
 (function () {
   'use strict';
 
   var KEY = 'station-review-v1';
-
-  // Comprobaciones Sí/No por defecto (sin hoja importada). Con hoja, salen de sus columnas entre S/N y Fecha.
-  var QUESTIONS = [
-    { key: 'etiquetado', short: 'Etiquetado', label: '¿Se ha etiquetado a conciencia la base y el scanner?', header: '¿Se ha etiquetado a conciencia la base y el scanner?', match: /etiquetad/i },
-    { key: 'anclada', short: 'Anclada', label: '¿La base está anclada a la estación?', header: '¿La base está anclada a la estación?', match: /anclad/i },
-    { key: 'brida', short: 'Brida', label: 'Brida', header: 'Brida', match: /brida/i },
-    { key: 'vsit', short: 'Vsit', label: 'Vsit estaba configurado?', header: 'Vsit estaba configurado?', match: /vsit|virtual\s*secure/i }
-  ];
-  // Orden para reconocer columnas: Floor 1 tiene «¿Etiquetadas y Virtual Secure IT aplicado?», que es Vsit
-  var QUESTION_PRIORITY = ['vsit', 'brida', 'anclada', 'etiquetado'];
-  var COLS = [
-    { key: 'zona', header: 'Zona', match: /^zona/i },
-    { key: 'estacion', header: 'Estación', match: /estaci/i },
-    { key: 'modelo', header: 'Modelo', match: /modelo/i },
-    { key: 'serial', header: 'S/N Scanner', match: /s\/?n|serial/i },
-    { key: 'fecha', header: '¿Fecha Ultima Revisión?', match: /fecha/i },
-    { key: 'login', header: '¿Quien lo revisó?', match: /qui[eé]n/i },
-    { key: 'ticket1', header: 'Ticket 1', match: /ticket\s*1/i },
-    { key: 'ticket2', header: 'Ticket 2', match: /ticket\s*2/i },
-    { key: 'ticket3', header: 'Ticket 3', match: /ticket\s*3/i },
-    { key: 'comentario', header: 'Comentarios', match: /comentari/i }
-  ];
-  var TICKET_KEYS = ['ticket1', 'ticket2', 'ticket3'];
+  var FLOORS = Object.keys(CATALOG); // el mapa es fijo: las plantas salen de él
+  var VIEWS = { trabajo: 'Revisar', global: 'Estado global', secuencia: '▶ Secuencia' };
+  var STATUS = { bad: 'Con problemas', pend: 'Pendientes', ok: 'Correctas', none: 'Sin datos' };
 
   function defaults() {
     return {
-      lists: {
-        logins: [],   // se añaden desde Editor (no se publican en el repo)
-        zones: ['Mar', 'Rambla', 'Ríos', 'Tibidabo', 'P3 ICQA AA2'],
-        floors: ['Floor 1', 'Robotics Floor 2', 'Robotics Floor 3', 'Robotics Floor 4'],
-        models: ['Antiguo', 'Nuevo'],
-        sides: ['A', 'B', 'Otra'] // Otra: nombre libre (VERNIER3 P2, SLAM_WEST_02...)
-      },
-      floor: 'Floor 1',
+      lists: { logins: [], models: ['Antiguo', 'Nuevo'], sides: ['A', 'B', 'Otra'] }, // logins: desde Editor (no van al repo)
+      floor: FLOORS[0],
       login: '',
-      zone: 'Mar',
+      zone: '',
       side: 'A',
-      records: [],   // revisiones guardadas
+      records: [],   // historial de revisiones: una estación puede tener varias
       sheets: {},    // hoja importada por planta: { pre, hdrRows, headers, rows, map, questions, file, at }
       drafts: {},    // ficha a medias por planta: no se pierde al cambiar de planta ni al recargar
-      view: 'ficha', // 'ficha' | 'mapa' | 'secuencia'
+      view: 'trabajo',
       mapSide: 'all', mapFilter: 'all', mapDate: 'any', mapFrom: '', mapTo: ''
     };
   }
 
   var state = defaults();
-  var form = {};       // valores en edición
+  var form = emptyForm(); // valores en edición
   var editingId = null;
+  var cache = {};         // estaciones por planta (mapa + hoja)
 
   // ---------- Persistencia ----------
   function adopt(s) {
-    var d = defaults();
-    state = s;
-    state.lists = Object.assign(d.lists, s.lists || {});
-    state.lists.sides = d.lists.sides;
+    state = Object.assign(defaults(), s);
+    state.lists = Object.assign(defaults().lists, s.lists || {});
+    state.lists.sides = ['A', 'B', 'Otra'];
     state.sheets = s.sheets || {};
     state.drafts = s.drafts || {};
-    ['view', 'mapSide'].forEach(function (k) { if (!state[k]) state[k] = d[k]; });
+    if (!VIEWS[state.view]) state.view = 'trabajo'; // 'ficha' y 'mapa' de versiones anteriores
+    if (FLOORS.indexOf(state.floor) < 0) state.floor = FLOORS[0];
+    if (!state.mapSide) state.mapSide = 'all';
     state.mapFilter = 'all'; state.mapDate = 'any'; state.mapFrom = ''; state.mapTo = ''; // al abrir, siempre todas
     delete state.snow; delete state.seqUrl; // restos de copias de versiones anteriores
     // Hojas de la versión anterior (sin comprobaciones detectadas): hay que volver a importarlas
     Object.keys(state.sheets).forEach(function (f) { if (!state.sheets[f].questions) delete state.sheets[f]; });
+    cache = {};
   }
   function load() {
     try {
@@ -87,51 +70,19 @@
   function pad2(n) { return String(n).padStart(2, '0'); }
   // Fecha del portátil, siempre dd/mm/aaaa aunque el formato regional sea el de EE. UU.
   function todayStr() { var d = new Date(); return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear(); }
-  // Fecha del Excel (número de días desde 1899-12-30) a dd/mm/aaaa
-  function excelDate(n) { var d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000); return pad2(d.getUTCDate()) + '/' + pad2(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear(); }
-  // El CSV de Quip mezcla dd/mm/aaaa y mm/dd/aaaa. Solo se corrige si no hay duda (un valor > 12)
-  function fixDate(s) {
-    var m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(String(s || ''));
-    if (!m) return s;
-    var a = +m[1], b = +m[2];
-    return b > 12 && a <= 12 ? pad2(b) + '/' + pad2(a) + '/' + m[3] : s;
-  }
   function snNorm(s) { return String(s || '').toUpperCase().replace(/\s+/g, ''); }
   function stationId(side, num) {
     num = String(num || '').trim();
     if (!num) return '';
     return side === 'Otra' ? num.toUpperCase() : side + '-' + num;
   }
-  function stationKey(s) { return String(s || '').toUpperCase().replace(/\s+/g, ''); }
   // Zona sin tildes ni paréntesis: 'Ríos' = 'Rios', 'Mar (col. A17)' = 'Mar'
   function zoneKey(z) { return String(z || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
   function zoneLabel(z) { return String(z || '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim(); }
   function keyOf(zone, station) { return zoneKey(zone) + '|' + stationKey(station); }
-  function cell(v) { return String(v == null ? '' : v).trim(); }
   function yesNo(v) { v = cell(v); return /^s[ií]$/i.test(v) ? 'Si' : /^no$/i.test(v) ? 'No' : ''; }
   function uid() { return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
-  // ---------- CSV ----------
-  function parseCSV(text) {
-    text = text.replace(/^﻿/, '');
-    var first = text.split(/\r?\n/)[0] || '';
-    var sep = (first.split(';').length > first.split(',').length) ? ';' : ',';
-    var rows = [], row = [], f = '', q = false;
-    for (var i = 0; i < text.length; i++) {
-      var c = text[i];
-      if (q) {
-        if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
-        else f += c;
-      } else if (c === '"') q = true;
-      else if (c === sep) { row.push(f); f = ''; }
-      else if (c === '\n' || c === '\r') {
-        if (c === '\r' && text[i + 1] === '\n') i++;
-        row.push(f); rows.push(row); row = []; f = '';
-      } else f += c;
-    }
-    if (f !== '' || row.length) { row.push(f); rows.push(row); }
-    return rows;
-  }
   function download(name, text, type) {
     var blob = new Blob([text], { type: type });
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
@@ -139,93 +90,12 @@
   }
   function stamp() { var d = new Date(); return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()); }
 
-  // ---------- Excel (.xlsx) sin librerías: ZIP + XML ----------
-  function readXlsx(buf) {
-    var dv = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder('utf-8'), eocd = -1, entries = {};
-    for (var i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-    if (eocd < 0) return Promise.reject(new Error('no es un .xlsx'));
-    var p = dv.getUint32(eocd + 16, true);
-    for (var n = dv.getUint16(eocd + 10, true); n > 0 && dv.getUint32(p, true) === 0x02014b50; n--) {
-      var nlen = dv.getUint16(p + 28, true);
-      entries[dec.decode(u8.subarray(p + 46, p + 46 + nlen))] = { method: dv.getUint16(p + 10, true), size: dv.getUint32(p + 20, true), local: dv.getUint32(p + 42, true) };
-      p += 46 + nlen + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
-    }
-    function text(name) {
-      var e = entries[name]; if (!e) return Promise.resolve(null);
-      var start = e.local + 30 + dv.getUint16(e.local + 26, true) + dv.getUint16(e.local + 28, true);
-      var data = u8.subarray(start, start + e.size);
-      if (e.method === 0) return Promise.resolve(dec.decode(data));
-      return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
-    }
-    function xml(s) { return new DOMParser().parseFromString(s, 'application/xml'); }
-    return Promise.all([text('xl/workbook.xml'), text('xl/_rels/workbook.xml.rels'), text('xl/sharedStrings.xml')]).then(function (r) {
-      if (!r[0] || !r[1]) throw new Error('no es un .xlsx');
-      var rels = {}, shared = [];
-      each(xml(r[1]).getElementsByTagName('Relationship'), function (el) { rels[el.getAttribute('Id')] = el.getAttribute('Target'); });
-      if (r[2]) each(xml(r[2]).getElementsByTagName('si'), function (si) {
-        var t = ''; each(si.getElementsByTagName('t'), function (x) { if (x.parentNode.nodeName !== 'rPh') t += x.textContent; }); shared.push(t);
-      });
-      var sheets = Array.prototype.map.call(xml(r[0]).getElementsByTagName('sheet'), function (el) {
-        var target = rels[el.getAttribute('r:id')] || '';
-        return { name: el.getAttribute('name'), path: target.charAt(0) === '/' ? target.slice(1) : 'xl/' + target };
-      });
-      return Promise.all(sheets.map(function (s) {
-        return text(s.path).then(function (x) { s.rows = x ? sheetRows(xml(x), shared) : []; return s; });
-      }));
-    });
-  }
-  function colIndex(ref) { var m = /^[A-Z]+/.exec(ref)[0], n = 0; for (var i = 0; i < m.length; i++) n = n * 26 + m.charCodeAt(i) - 64; return n - 1; }
-  function sheetRows(doc, shared) {
-    var rows = [];
-    each(doc.getElementsByTagName('row'), function (r) {
-      var idx = (+r.getAttribute('r') || rows.length + 1) - 1, row = [];
-      each(r.getElementsByTagName('c'), function (c) {
-        var t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0], val = v ? v.textContent : '';
-        if (t === 's') val = shared[+val] || '';
-        else if (t === 'inlineStr') val = c.textContent;
-        else if (t === 'b') val = val === '1' ? 'TRUE' : 'FALSE';
-        else if ((!t || t === 'n') && val !== '' && !isNaN(+val)) val = String(+val); // 2423382885.0 → 2423382885
-        var ref = c.getAttribute('r'), j = ref ? colIndex(ref) : row.length;
-        while (row.length < j) row.push('');
-        row[j] = val;
-      });
-      while (rows.length < idx) rows.push([]);
-      rows[idx] = row;
-    });
-    return rows;
-  }
-
   // ---------- Hoja importada ----------
   // Devuelve un error en texto o null. rows: filas tal cual (CSV o pestaña del Excel)
   function importRows(rows, fileName, floor) {
-    var hi = -1;
-    for (var i = 0; i < Math.min(rows.length, 15); i++) {
-      if (rows[i].some(function (c) { return /estaci/i.test(c); }) && rows[i].some(function (c) { return /zona/i.test(c); })) { hi = i; break; }
-    }
-    if (hi < 0) return 'sin cabecera Zona / Estación';
-    // Cabecera en dos filas: la segunda (Ticket 1/2/3, Comentarios) tiene vacías las cuatro primeras celdas
-    var hdrRows = [rows[hi]], sub = rows[hi + 1];
-    if (sub && sub.slice(0, 4).every(function (c) { return cell(c) === ''; }) && sub.some(function (c) { return /ticket|comentari/i.test(c); })) hdrRows.push(sub);
-    var headers = rows[hi].slice();
-    if (hdrRows[1]) hdrRows[1].forEach(function (h, j) { if (cell(h)) headers[j] = h; });
-    var map = {};
-    COLS.forEach(function (col) {
-      for (var j = 0; j < headers.length; j++) {
-        if (col.match.test(headers[j]) && !Object.keys(map).some(function (k) { return map[k] === j; })) { map[col.key] = j; break; }
-      }
-    });
-    if (map.estacion == null || map.zona == null) return 'faltan las columnas Zona o Estación';
-
-    // Comprobaciones: las columnas entre S/N y Fecha (Floor 1 tiene 3, Robotics 4)
-    var questions = [], used = {}, mapped = Object.keys(map).map(function (k) { return map[k]; });
-    var from = map.serial != null ? map.serial + 1 : 0, to = map.fecha != null ? map.fecha : headers.length;
-    for (var j = from; j < to; j++) {
-      var h = cell(headers[j]); if (!h || mapped.indexOf(j) >= 0) continue;
-      var def = null;
-      QUESTION_PRIORITY.forEach(function (k) { var q = QUESTIONS.filter(function (x) { return x.key === k; })[0]; if (!def && !used[k] && q.match.test(h)) def = q; });
-      var key = def ? def.key : 'q' + j; used[key] = true;
-      questions.push({ key: key, col: j, header: h, label: h, short: def ? def.short : h });
-    }
+    var a = analizarHoja(rows);
+    if (a.error) return a.error;
+    var hi = a.hi, hdrRows = a.hdrRows, headers = a.headers, map = a.map, questions = a.questions;
 
     var data = rows.slice(hi + hdrRows.length).map(function (r) { return r.slice(); })
       .filter(function (r) { return r.some(function (c) { return cell(c) !== ''; }); });
@@ -234,302 +104,8 @@
     state.sheets[floor] = { pre: rows.slice(0, hi), hdrRows: hdrRows, headers: headers, rows: data, map: map, questions: questions, file: fileName, at: todayStr() };
     return null;
   }
-  function floorSheet() { return state.sheets[state.floor] || null; }
-  function floorQuestions() { var sh = floorSheet(); return sh && sh.questions.length ? sh.questions : QUESTIONS; }
-  function floorZones() {
-    var sh = floorSheet(); if (!sh) return state.lists.zones;
-    var seen = {}, out = [];
-    sh.rows.forEach(function (r) { var z = zoneLabel(r[sh.map.zona]); if (z && !seen[zoneKey(z)]) { seen[zoneKey(z)] = 1; out.push(z); } });
-    return out.length ? out : state.lists.zones;
-  }
-  // Busca la estación en la hoja de la planta (en cualquier zona; si se repite, gana la zona elegida)
-  function lookup(station, zone) {
-    var sh = floorSheet(); if (!sh || !station) return null;
-    var k = stationKey(station), hits = [];
-    sh.rows.forEach(function (r, i) { if (stationKey(r[sh.map.estacion]) === k) hits.push(i); });
-    if (!hits.length) return null;
-    var i = hits.filter(function (h) { return zoneKey(sh.rows[h][sh.map.zona]) === zoneKey(zone); })[0];
-    if (i == null) i = hits[0];
-    var r = sh.rows[i], get = function (key) { return sh.map[key] != null ? cell(r[sh.map[key]]) : ''; };
-    var answers = {};
-    sh.questions.forEach(function (q) { var v = yesNo(r[q.col]); if (v) answers[q.key] = v; });
-    return {
-      index: i, zona: get('zona'), serial: snNorm(get('serial')), modelo: get('modelo'), fecha: fixDate(get('fecha')), login: get('login'),
-      tickets: TICKET_KEYS.map(get), comentario: get('comentario'), answers: answers
-    };
-  }
 
-  // ---------- Ficha ----------
-  function emptyForm() {
-    return { number: '', serial: '', comment: '', modelo: '', ticket1: '', ticket2: '', ticket3: '', answers: {}, prefilled: '' };
-  }
-  function formHasData() {
-    return !!(form.number || form.serial || form.comment || form.modelo || form.ticket1 || form.ticket2 || form.ticket3 || Object.keys(form.answers).length);
-  }
-  function persistDraft() {
-    state.drafts[state.floor] = { form: form, editingId: editingId, zone: state.zone, side: state.side };
-    save();
-  }
-  function restoreDraft() {
-    var d = state.drafts[state.floor];
-    form = Object.assign(emptyForm(), d && d.form);
-    editingId = d && d.editingId && findRec(d.editingId) ? d.editingId : null;
-    if (d && d.zone) state.zone = d.zone;
-    if (d && d.side) state.side = d.side;
-    var zs = floorZones();
-    if (!zs.some(function (z) { return zoneKey(z) === zoneKey(state.zone); })) state.zone = zs[0] || '';
-    fillInputs();
-  }
-  // Al escribir una estación que está en la hoja, se rellena todo con lo que pone la hoja
-  function checkPrefill() {
-    if (editingId) return;
-    var st = stationId(state.side, form.number), found = lookup(st, state.zone);
-    if (found && form.prefilled !== stationKey(st)) {
-      form.serial = found.serial; form.modelo = found.modelo; form.answers = Object.assign({}, found.answers);
-      form.ticket1 = found.tickets[0]; form.ticket2 = found.tickets[1]; form.ticket3 = found.tickets[2];
-      form.comment = found.comentario; form.prefilled = stationKey(st);
-      if (found.zona) state.zone = zoneLabel(found.zona);
-      fillInputs();
-    } else if (!found && form.prefilled) {
-      // La estación ya no es la rellenada: se quita lo que vino de la hoja
-      var keep = form.number; form = emptyForm(); form.number = keep; fillInputs();
-    }
-  }
-  function chipGroup(el, options, current, onPick, cls) {
-    el.innerHTML = '';
-    options.forEach(function (o) {
-      var b = document.createElement('button');
-      b.type = 'button'; b.className = 'chip' + (cls ? ' ' + cls : '') + (o === current ? ' is-active' : ''); b.textContent = o;
-      b.setAttribute('aria-pressed', o === current);
-      b.addEventListener('click', function () { onPick(o); });
-      el.appendChild(b);
-    });
-  }
-  var listSig = '';
-  function renderStationList() {
-    var sh = floorSheet(), sig = state.floor + '|' + state.side + '|' + (sh ? sh.file + sh.at + sh.rows.length : '');
-    if (sig === listSig) return; listSig = sig;
-    var opts = [];
-    if (sh) sh.rows.forEach(function (r) {
-      var st = cell(r[sh.map.estacion]), m = /^([AB])-(\d+)$/i.exec(st), z = zoneLabel(r[sh.map.zona]);
-      if (!st) return;
-      if (state.side === 'Otra' ? !m : m && m[1].toUpperCase() === state.side) opts.push('<option value="' + esc(m && state.side !== 'Otra' ? m[2] : st) + '">' + esc(z) + '</option>');
-    });
-    $('stationList').innerHTML = opts.join('');
-  }
-  function renderForm() {
-    var L = state.lists;
-    var sel = $('login'); sel.innerHTML = '<option value="">— Elige tu login —</option>' +
-      L.logins.map(function (l) { return '<option' + (l === state.login ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join('');
-    var zones = floorZones(), activeZone = zones.filter(function (z) { return zoneKey(z) === zoneKey(state.zone); })[0];
-    chipGroup($('zoneChips'), zones, activeZone, function (z) { state.zone = z; checkPrefill(); renderForm(); });
-    chipGroup($('sideChips'), L.sides, state.side, function (s) { state.side = s; checkPrefill(); renderForm(); }, 'big');
-    chipGroup($('modelChips'), L.models, form.modelo, function (m) { form.modelo = m; renderForm(); });
-    renderStationList();
-
-    var q = $('questions'); q.innerHTML = '<span class="label">Comprobaciones</span>';
-    floorQuestions().forEach(function (qq) {
-      var row = document.createElement('div'); row.className = 'q';
-      var lab = document.createElement('span'); lab.textContent = qq.label; row.appendChild(lab);
-      var g = document.createElement('div'); g.className = 'chips';
-      ['Si', 'No'].forEach(function (v) {
-        var b = document.createElement('button'); b.type = 'button';
-        b.className = 'chip ' + (v === 'Si' ? 'yes' : 'no') + (form.answers[qq.key] === v ? ' is-active' : '');
-        b.textContent = v === 'Si' ? 'Sí' : 'No';
-        b.addEventListener('click', function () { form.answers[qq.key] = v; renderForm(); });
-        g.appendChild(b);
-      });
-      row.appendChild(g); q.appendChild(row);
-    });
-
-    var free = state.side === 'Otra', num = $('number');
-    num.placeholder = free ? 'SLAM_WEST_02' : '2310';
-    num.setAttribute('inputmode', free ? 'text' : 'numeric');
-    num.style.maxWidth = free ? '260px' : '';
-
-    var st = stationId(state.side, form.number);
-    $('stationBig').firstChild.nodeValue = st || '—';
-    $('stationZone').textContent = st ? state.zone + ' · ' + state.floor : '';
-    $('today').textContent = todayStr();
-
-    // Serial esperado y comparación
-    var found = lookup(st, state.zone), exp = $('expected'), m = $('match'), sh = floorSheet();
-    if (found) {
-      exp.classList.remove('hidden');
-      $('expectedSn').textContent = found.serial || '(vacío en la hoja)';
-      $('expectedExtra').textContent = [found.modelo, found.fecha ? 'última revisión ' + found.fecha : '', found.login].filter(Boolean).join(' · ');
-    } else if (st && sh) {
-      exp.classList.remove('hidden');
-      $('expectedSn').textContent = 'No está en la hoja';
-      $('expectedExtra').textContent = 'Revisa lado y número. Si es nueva, se añadirá al final';
-    } else {
-      exp.classList.add('hidden');
-    }
-    var status = matchStatus(snNorm(form.serial), found);
-    m.className = 'match' + (status ? ' ' + status.cls : '');
-    m.textContent = status ? status.text + (status.cls === 'ok' && form.prefilled ? '. Compruébalo con la etiqueta del escáner' : status.cls !== 'ok' ? '. Explica qué pasa en Comentarios' : '') : '';
-
-    $('btnSave').textContent = editingId ? 'Guardar cambios' : 'Guardar y siguiente';
-    $('sheetState').textContent = sh
-      ? 'Hoja de ' + state.floor + ': ' + sh.rows.length + ' estaciones (' + sh.file + ', ' + sh.at + '). Escribe la estación y se rellena sola.'
-      : 'Sin hoja para ' + state.floor + '. Importa el Excel de estaciones (todas las pestañas) para que la ficha se rellene sola.';
-    persistDraft();
-  }
-  function matchStatus(sn, found) {
-    if (!sn || !found || !found.serial) return null;
-    if (sn === found.serial) return { cls: 'ok', text: '✓ Coincide con la hoja', match: true };
-    var oz = function (s) { return s.replace(/O/g, '0'); };
-    if (oz(sn) === oz(found.serial)) return { cls: 'warn', text: '≈ Solo cambia una O por un 0. Revisa la etiqueta', match: false };
-    return { cls: 'bad', text: '✗ No coincide con la hoja', match: false };
-  }
-
-  // Campos de texto
-  function setVal(id, v) { if ($(id).value !== (v || '')) $(id).value = v || ''; }
-  function fillInputs() {
-    setVal('number', form.number); setVal('serial', form.serial); setVal('comment', form.comment);
-    setVal('ticket1', form.ticket1); setVal('ticket2', form.ticket2); setVal('ticket3', form.ticket3);
-  }
-  $('number').addEventListener('input', function (e) {
-    form.number = state.side === 'Otra' ? e.target.value : e.target.value.replace(/\s+/g, '');
-    checkPrefill(); renderForm();
-  });
-  $('serial').addEventListener('input', function (e) {
-    var el = e.target, pos = el.selectionStart, v = snNorm(el.value);
-    if (v !== el.value) { el.value = v; try { el.setSelectionRange(pos, pos); } catch (x) {} }
-    form.serial = v; renderForm();
-  });
-  ['comment', 'ticket1', 'ticket2', 'ticket3'].forEach(function (id) {
-    $(id).addEventListener('input', function (e) { form[id] = e.target.value; persistDraft(); });
-  });
-  $('login').addEventListener('change', function (e) { state.login = e.target.value; save(); });
-
-  // ---------- Guardar ----------
-  $('btnSave').addEventListener('click', function () {
-    var st = stationId(state.side, form.number), qs = floorQuestions();
-    var missing = [];
-    if (!state.login) missing.push('login');
-    if (!st) missing.push('número de estación');
-    if (!snNorm(form.serial)) missing.push('serial');
-    qs.forEach(function (q) { if (!form.answers[q.key]) missing.push(q.short.toLowerCase()); });
-    if (missing.length) { toast('Falta: ' + missing.join(', ')); return; }
-
-    var found = lookup(st, state.zone), status = matchStatus(snNorm(form.serial), found);
-    var rec = {
-      id: editingId || uid(), floor: state.floor, zona: state.zone, lado: state.side, numero: form.number, estacion: st,
-      serial: snNorm(form.serial), esperado: found ? found.serial : '', coincide: status ? status.match : null,
-      modelo: form.modelo, fecha: todayStr(), login: state.login,
-      ticket1: form.ticket1.trim(), ticket2: form.ticket2.trim(), ticket3: form.ticket3.trim(), comentario: form.comment.trim(), ts: Date.now()
-    };
-    qs.forEach(function (q) { rec[q.key] = form.answers[q.key]; });
-
-    // Una sola revisión por estación y planta
-    var dup = state.records.filter(function (r) { return r.id !== rec.id && r.floor === rec.floor && keyOf(r.zona, r.estacion) === keyOf(rec.zona, rec.estacion); });
-    if (dup.length && !confirm(st + ' (' + rec.zona + ') ya está en la lista. ¿Reemplazarla?')) return;
-    state.records = state.records.filter(function (r) { return dup.indexOf(r) < 0 && r.id !== rec.id; });
-    state.records.push(rec);
-    toast((editingId ? 'Actualizada ' : 'Guardada ') + st);
-    editingId = null; form = emptyForm(); fillInputs(); renderAll();
-    $('number').focus();
-  });
-  $('btnClear').addEventListener('click', function () {
-    if (formHasData() && !confirm('¿Limpiar la ficha? Se pierde lo que no hayas guardado.')) return;
-    editingId = null; form = emptyForm(); fillInputs(); renderAll(); $('number').focus();
-  });
-  function findRec(id) { for (var i = 0; i < state.records.length; i++) if (state.records[i].id === id) return state.records[i]; return null; }
-
-  // ---------- Lista ----------
-  function floorRecords() {
-    return state.records.filter(function (r) { return r.floor === state.floor; })
-      .sort(function (a, b) { return a.zona.localeCompare(b.zona) || a.estacion.localeCompare(b.estacion, undefined, { numeric: true }); });
-  }
-  function renderList() {
-    var recs = floorRecords(), t = $('list'), qs = floorQuestions();
-    $('listTitle').textContent = 'Revisiones · ' + state.floor;
-    $('count').textContent = recs.length + ' revisadas en ' + state.floor;
-    if (!recs.length) { t.innerHTML = '<tr><td class="empty-list">Todavía no hay revisiones en esta planta.</td></tr>'; return; }
-    var h = '<tr><th>Zona</th><th>Estación</th><th>Modelo</th><th>S/N</th>' +
-      qs.map(function (q) { return '<th title="' + esc(q.header) + '">' + esc(q.short) + '</th>'; }).join('') +
-      '<th>Fecha</th><th>Quién</th><th>Ticket 1</th><th>Ticket 2</th><th>Ticket 3</th><th>Comentarios</th><th></th></tr>';
-    recs.forEach(function (r) {
-      var snBad = r.coincide === false;
-      h += '<tr class="rec' + (r.id === editingId ? ' editing' : '') + '" data-id="' + r.id + '">' +
-        '<td>' + esc(r.zona) + '</td><td><b>' + esc(r.estacion) + '</b></td><td>' + esc(r.modelo) + '</td>' +
-        '<td class="sn' + (snBad ? ' bad' : '') + '"' + (snBad ? ' title="En la hoja: ' + esc(r.esperado) + '"' : '') + '>' + esc(r.serial) + '</td>' +
-        qs.map(function (q) { var v = r[q.key]; return '<td>' + (v === 'Si' ? '<span class="pill ok">Sí</span>' : v === 'No' ? '<span class="pill bad">No</span>' : '<span class="pill muted">—</span>') + '</td>'; }).join('') +
-        '<td>' + esc(r.fecha) + '</td><td>' + esc(r.login) + '</td>' +
-        '<td>' + esc(r.ticket1) + '</td><td>' + esc(r.ticket2) + '</td><td>' + esc(r.ticket3) + '</td>' +
-        '<td class="comment" title="' + esc(r.comentario) + '">' + esc(r.comentario) + '</td>' +
-        '<td><button class="icon-btn" data-del="' + r.id + '" title="Borrar">✕</button></td></tr>';
-    });
-    t.innerHTML = h;
-  }
-  $('list').addEventListener('click', function (e) {
-    var del = e.target.closest('[data-del]');
-    if (del) {
-      var r = findRec(del.dataset.del);
-      if (r && confirm('¿Borrar la revisión de ' + r.estacion + '?')) {
-        state.records = state.records.filter(function (x) { return x.id !== r.id; });
-        if (editingId === r.id) { editingId = null; form = emptyForm(); fillInputs(); }
-        renderAll();
-      }
-      return;
-    }
-    var tr = e.target.closest('tr.rec'); if (!tr) return;
-    var rec = findRec(tr.dataset.id); if (!rec) return;
-    if (formHasData() && !editingId && !confirm('Tienes una ficha a medias. ¿Dejarla y abrir ' + rec.estacion + '?')) return;
-    startEdit(rec); renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' });
-  });
-  function startEdit(rec) {
-    editingId = rec.id; state.zone = rec.zona; state.side = rec.lado;
-    form = Object.assign(emptyForm(), { number: rec.numero, serial: rec.serial, comment: rec.comentario || '', modelo: rec.modelo || '',
-      ticket1: rec.ticket1 || '', ticket2: rec.ticket2 || '', ticket3: rec.ticket3 || '', prefilled: stationKey(rec.estacion) });
-    floorQuestions().forEach(function (q) { if (rec[q.key]) form.answers[q.key] = rec[q.key]; });
-    fillInputs();
-  }
-
-  // ---------- Plantas ----------
-  function renderFloors() {
-    chipGroup($('floorChips'), state.lists.floors, state.floor, function (f) {
-      if (f === state.floor) return;
-      persistDraft();           // la ficha a medias se queda guardada en su planta
-      state.floor = f; restoreDraft(); renderAll();
-    });
-  }
-  function renderAll() { renderFloors(); renderForm(); renderList(); renderView(); }
-  var VIEWS = { ficha: 'Ficha', mapa: 'Mapa', secuencia: '▶ Secuencia' };
-  function renderView() {
-    if (!VIEWS[state.view]) state.view = 'ficha';
-    chipGroup($('viewChips'), Object.keys(VIEWS).map(function (k) { return VIEWS[k]; }), VIEWS[state.view], function (v) {
-      state.view = Object.keys(VIEWS).filter(function (k) { return VIEWS[k] === v; })[0]; save(); renderView();
-    });
-    $('fichaView').classList.toggle('hidden', state.view !== 'ficha');
-    $('mapView').classList.toggle('hidden', state.view !== 'mapa');
-    $('seqView').classList.toggle('hidden', state.view !== 'secuencia');
-    $('tip').classList.add('hidden');
-    if (state.view === 'mapa') renderMap();
-    if (state.view === 'secuencia') showSequence();
-  }
-
-  // ---------- Secuencia de escáneres ----------
-  // Va en secuencia.html dentro de un iframe del mismo origen: aquí solo se ajusta su alto y se le pide reproducir.
-  function showSequence() {
-    var fr = $('seqFrame');
-    var top = fr.getBoundingClientRect().top + window.scrollY;
-    fr.style.height = Math.max(480, window.innerHeight - top) + 'px';
-  }
-  // Desde la ficha: reproduce la secuencia para la estación en curso y al terminar vuelve a la ficha
-  $('btnConfigurar').addEventListener('click', function () {
-    var seq = $('seqFrame').contentWindow.Secuencia;
-    if (!seq) { toast('La secuencia todavía se está cargando'); return; }
-    state.view = 'secuencia'; save(); renderView();
-    $('seqFrame').contentWindow.focus();
-    seq.reproducir(stationId(state.side, form.number), function (completa) {
-      state.view = 'ficha'; save(); renderView(); window.focus();
-      if (completa) toast('Secuencia terminada. Repasa las comprobaciones y guarda');
-    });
-  });
-
-  // ---------- Mapa ----------
+  // ---------- Estaciones ----------
   // Número de estación = planta + tramo + posición. x1xx Tibidabo (norte), x3xx Mar (sur);
   // lado A: x2xx Ramblas, x4xx Ríos · lado B: x2xx Ríos, x4xx Ramblas. B queda al oeste, A al este y Ramblas en medio.
   // Cada lado se numera en sentido antihorario desde la esquina de Tibidabo junto a Ramblas.
@@ -542,24 +118,453 @@
   }
   var thisYear = new Date().getFullYear();
 
-  // Lo que pone la hoja, con lo revisado en la app (sin exportar) por encima
-  function stationInfo(i) {
-    var sh = floorSheet(), r = sh.rows[i], get = function (k) { return sh.map[k] != null ? cell(r[sh.map[k]]) : ''; };
-    var st = get('estacion'), zona = get('zona');
-    var rec = state.records.filter(function (x) { return x.floor === state.floor && keyOf(x.zona, x.estacion) === keyOf(zona, st); })[0] || null;
-    var answers = {};
-    sh.questions.forEach(function (q) { answers[q.key] = (rec && rec[q.key]) || yesNo(r[q.col]); });
-    var fecha = rec ? rec.fecha : fixDate(get('fecha')), y = /(\d{4})\s*$/.exec(fecha || '');
-    return {
-      index: i, estacion: st, zona: zona, rec: rec, answers: answers, fecha: fecha,
-      serial: rec ? rec.serial : get('serial'), modelo: (rec && rec.modelo) || get('modelo'), login: rec ? rec.login : get('login'),
-      tickets: (rec ? TICKET_KEYS.map(function (k) { return rec[k]; }) : TICKET_KEYS.map(get)).filter(Boolean),
-      comentario: rec ? rec.comentario : get('comentario'),
-      pending: !rec && (!y || +y[1] < thisYear),
-      hasNo: sh.questions.some(function (q) { return answers[q.key] === 'No'; })
-    };
+  function floorQuestions(floor) {
+    var sh = state.sheets[floor || state.floor];
+    return sh && sh.questions.length ? sh.questions : QUESTIONS;
   }
-  function mapStatus(it) { return it.rec ? 'app-st' : it.pending ? 'pend-st' : 'ok-st'; }
+  // Las del mapa fijo, más las que traiga la hoja y no estén en él. La hoja solo aporta datos
+  function stations(floor) {
+    if (cache[floor]) return cache[floor];
+    var list = [], byKey = {};
+    function add(st, zona) {
+      var e = { floor: floor, estacion: st, zona: zona, row: null };
+      byKey[stationKey(st)] = e; list.push(e); return e;
+    }
+    Object.keys(CATALOG[floor] || {}).forEach(function (z) { CATALOG[floor][z].forEach(function (st) { add(st, z); }); });
+    var sh = state.sheets[floor];
+    if (sh) sh.rows.forEach(function (r) {
+      var st = cell(r[sh.map.estacion]); if (!st) return;
+      var e = byKey[stationKey(st)] || add(st, cell(r[sh.map.zona]));
+      if (!e.row) e.row = r;
+    });
+    list.byKey = byKey;
+    return (cache[floor] = list);
+  }
+  function findStation(floor, name) { return name ? stations(floor).byKey[stationKey(name)] || null : null; }
+  function floorHasSides(floor) { return stations(floor).some(function (e) { return parseStation(e.estacion); }); }
+  function floorZones() {
+    var seen = {}, out = [];
+    stations(state.floor).forEach(function (e) { var z = zoneLabel(e.zona); if (z && !seen[zoneKey(z)]) { seen[zoneKey(z)] = 1; out.push(z); } });
+    return out;
+  }
+
+  // ---------- Historial y estado ----------
+  function dateNum(s) { var d = dateOf(s); return d ? d.getTime() : 0; }
+  function history(floor, station) {
+    var k = stationKey(station);
+    return state.records.filter(function (r) { return r.floor === floor && stationKey(r.estacion) === k; })
+      .sort(function (a, b) { return dateNum(b.fecha) - dateNum(a.fecha) || (b.ts || 0) - (a.ts || 0); });
+  }
+  function sheetData(e) {
+    var sh = state.sheets[e.floor]; if (!sh || !e.row) return null;
+    var get = function (k) { return sh.map[k] != null ? cell(e.row[sh.map[k]]) : ''; };
+    var answers = {};
+    sh.questions.forEach(function (q) { var v = yesNo(e.row[q.col]); if (v) answers[q.key] = v; });
+    return { serial: snNorm(get('serial')), modelo: get('modelo'), fecha: fixDate(get('fecha')), login: get('login'),
+      tickets: TICKET_KEYS.map(get), comentario: get('comentario'), answers: answers };
+  }
+  function recData(r, qs) {
+    var answers = {};
+    qs.forEach(function (q) { if (r[q.key]) answers[q.key] = r[q.key]; });
+    return { rec: r, serial: r.serial, modelo: r.modelo || '', fecha: r.fecha, login: r.login,
+      tickets: TICKET_KEYS.map(function (k) { return r[k] || ''; }), comentario: r.comentario || '', answers: answers,
+      mismatch: r.coincide === false, esperado: r.esperado };
+  }
+  function problemsOf(data, qs) {
+    var out = qs.filter(function (q) { return data.answers[q.key] === 'No'; }).map(function (q) { return q.short + ': No'; });
+    if (data.mismatch) out.push('S/N distinto al anterior');
+    return out;
+  }
+  // Estado actual = lo más reciente entre la última revisión de la app y lo que ponga la hoja
+  function stationState(e) {
+    var qs = floorQuestions(e.floor), hist = history(e.floor, e.estacion), sheet = sheetData(e);
+    var app = hist.length ? recData(hist[0], qs) : null;
+    var cur = app && (!sheet || dateNum(app.fecha) >= dateNum(sheet.fecha)) ? app : sheet;
+    var problems = cur ? problemsOf(cur, qs) : [];
+    var d = cur && dateOf(cur.fecha);
+    var status = !cur ? 'none' : problems.length ? 'bad' : (!d || d.getFullYear() < thisYear) ? 'pend' : 'ok';
+    return { entry: e, floor: e.floor, estacion: e.estacion, zona: e.zona, hist: hist, sheet: sheet, cur: cur,
+      problems: problems, status: status, fecha: cur ? cur.fecha : '' };
+  }
+
+  // ---------- Ficha ----------
+  // acc: campos aceptados de la sugerencia (si cambia la estación se quitan; lo escrito a mano se queda)
+  function emptyForm() {
+    return { number: '', serial: '', comment: '', modelo: '', ticket1: '', ticket2: '', ticket3: '', answers: {}, acc: {} };
+  }
+  function isDirty() {
+    return !!(form.serial || form.comment || form.modelo || form.ticket1 || form.ticket2 || form.ticket3 || Object.keys(form.answers).length);
+  }
+  function persistDraft() {
+    state.drafts[state.floor] = { form: form, editingId: editingId, zone: state.zone, side: state.side };
+    save();
+  }
+  function restoreDraft() {
+    var d = state.drafts[state.floor];
+    form = Object.assign(emptyForm(), d && d.form);
+    editingId = d && d.editingId && findRec(d.editingId) ? d.editingId : null;
+    if (d && d.zone) state.zone = d.zone;
+    if (d && d.side) state.side = d.side;
+    fillInputs();
+  }
+  function currentName() { return stationId(state.side, form.number); }
+  function currentInfo() { var e = findStation(state.floor, currentName()); return e ? stationState(e) : null; }
+  function dropAccepted() {
+    Object.keys(form.acc).forEach(function (k) { if (k.indexOf('q:') === 0) delete form.answers[k.slice(2)]; else form[k] = ''; });
+    form.acc = {};
+  }
+  // Cambia lado o número
+  function setStation(change) {
+    var before = stationKey(currentName());
+    change();
+    if (stationKey(currentName()) !== before && !editingId) { dropAccepted(); fillInputs(); }
+    renderForm();
+  }
+
+  function tabStops() {
+    return Array.prototype.filter.call($('ficha').querySelectorAll('input, select, textarea, button, summary'),
+      function (el) { return el.tabIndex >= 0 && !el.disabled && el.offsetParent !== null; });
+  }
+  // Grupo de opciones con sugerencia: el foco cae en la sugerida y Tab la acepta y pasa al siguiente campo
+  function choiceGroup(el, options, value, sug, onPick) {
+    el.innerHTML = '';
+    var known = options.map(function (o) { return o.v; });
+    var tabAt = known.indexOf(value) >= 0 ? value : known.indexOf(sug) >= 0 ? sug : known[0];
+    options.forEach(function (o) {
+      var b = document.createElement('button'), suggested = !value && sug === o.v;
+      b.type = 'button'; b.textContent = o.text || o.v;
+      b.className = 'chip' + (o.cls ? ' ' + o.cls : '') + (o.v === value ? ' is-active' : '') + (suggested ? ' sug' : '');
+      b.tabIndex = o.v === tabAt ? 0 : -1;
+      b.setAttribute('aria-pressed', o.v === value);
+      if (suggested) b.title = 'Sugerido: Tab para aceptar';
+      b.addEventListener('click', function () {
+        onPick(o.v, false);
+        var again = el.querySelector('[tabindex="0"]'); if (again) again.focus();
+      });
+      b.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          var next = e.key === 'ArrowRight' ? b.nextElementSibling : b.previousElementSibling;
+          if (next) { e.preventDefault(); next.focus(); }
+        } else if (e.key === 'Tab' && !e.shiftKey && suggested) {
+          e.preventDefault();
+          var at = tabStops().indexOf(b) >= 0 ? tabStops().indexOf(b) : tabStops().indexOf(el.querySelector('[tabindex="0"]'));
+          onPick(o.v, true);
+          var after = tabStops(); if (after[at + 1]) after[at + 1].focus();
+        }
+      });
+      el.appendChild(b);
+    });
+  }
+
+  // Campos de texto: la sugerencia se ve en gris y Tab la acepta
+  var PLACEHOLDERS = { serial: 'SERIAL COMPLETO', ticket1: 'Ticket 1', ticket2: 'Ticket 2', ticket3: 'Ticket 3', comment: 'Base suelta, escáner cambiado, etiqueta ilegible…' };
+  function acceptText(id) {
+    var el = $(id), s = el.dataset.sug;
+    if (!s || el.value) return;
+    form[id] = s; form.acc[id] = true; el.value = s; renderForm();
+  }
+  function suggestionsOf(info) {
+    var c = info && info.cur; if (!c) return { answers: {} };
+    return { serial: c.serial, modelo: c.modelo, comment: c.comentario, ticket1: c.tickets[0], ticket2: c.tickets[1], ticket3: c.tickets[2], answers: c.answers };
+  }
+
+  var listSig = '';
+  function renderStationList() {
+    var sig = state.floor + '|' + state.side + '|' + stations(state.floor).length;
+    if (sig === listSig) return; listSig = sig;
+    $('stationList').innerHTML = stations(state.floor).map(function (e) {
+      var m = /^([AB])-(\d+)$/i.exec(e.estacion);
+      if (state.side !== 'Otra' && !(m && m[1].toUpperCase() === state.side)) return '';
+      return '<option value="' + esc(state.side !== 'Otra' ? m[2] : e.estacion) + '">' + esc(zoneLabel(e.zona)) + '</option>';
+    }).join('');
+  }
+
+  function renderForm() {
+    var sided = floorHasSides(state.floor);
+    if (!sided) state.side = 'Otra';
+    $('login').innerHTML = '<option value="">— Elige tu login —</option>' +
+      state.lists.logins.map(function (l) { return '<option' + (l === state.login ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join('');
+    $('sideChips').classList.toggle('hidden', !sided);
+    choiceGroup($('sideChips'), state.lists.sides.map(function (s) { return { v: s }; }), state.side, '', function (s) {
+      setStation(function () { state.side = s; });
+    });
+    renderStationList();
+
+    var free = state.side === 'Otra', num = $('number'), st = currentName(), info = currentInfo(), sug = suggestionsOf(info);
+    num.placeholder = free ? (sided ? 'VERNIER3 P2' : 'SLAM_WEST_02') : '2310';
+    num.setAttribute('inputmode', free ? 'text' : 'numeric');
+    num.parentNode.classList.toggle('free', free);
+
+    if (info) state.zone = zoneLabel(info.zona);
+    var name = info ? info.estacion : st;
+    $('stationName').textContent = name || '—';
+    $('stationName').classList.toggle('long', name.length > 10);
+    $('stationZone').textContent = name ? (info ? state.zone + ' · ' : '') + state.floor : 'Escribe la estación o elígela en el mapa';
+    $('stationPill').className = 'pill ' + (info ? info.status : 'hidden');
+    $('stationPill').textContent = info ? { bad: 'Con problemas', pend: 'Pendiente', ok: 'Correcta', none: 'Sin datos' }[info.status] : '';
+
+    var unknown = !!st && !info;
+    $('zoneField').classList.toggle('hidden', !unknown);
+    if (unknown) {
+      var zs = floorZones();
+      if (!zs.some(function (z) { return zoneKey(z) === zoneKey(state.zone); })) state.zone = zs[0] || '';
+      $('zoneSel').innerHTML = zs.map(function (z) { return '<option' + (zoneKey(z) === zoneKey(state.zone) ? ' selected' : '') + '>' + esc(z) + '</option>'; }).join('');
+    }
+
+    Object.keys(PLACEHOLDERS).forEach(function (id) {
+      var el = $(id), s = sug[id] || '';
+      el.dataset.sug = s;
+      el.placeholder = s || PLACEHOLDERS[id];
+      el.parentNode.classList.toggle('has-sug', !!s && !form[id]);
+    });
+
+    choiceGroup($('modelChips'), state.lists.models.map(function (m) { return { v: m }; }), form.modelo, sug.modelo, function (m, accepted) {
+      form.modelo = m; if (accepted) form.acc.modelo = true; else delete form.acc.modelo; renderForm();
+    });
+
+    var q = $('questions'); q.innerHTML = '<span class="label">Comprobaciones</span>';
+    floorQuestions().forEach(function (qq) {
+      var row = document.createElement('div'); row.className = 'q';
+      var lab = document.createElement('span'); lab.textContent = qq.label; row.appendChild(lab);
+      var g = document.createElement('div'); g.className = 'chips';
+      row.appendChild(g); q.appendChild(row);
+      choiceGroup(g, [{ v: 'Si', text: 'Sí', cls: 'yes' }, { v: 'No', cls: 'no' }], form.answers[qq.key] || '', sug.answers[qq.key], function (v, accepted) {
+        form.answers[qq.key] = v; if (accepted) form.acc['q:' + qq.key] = true; else delete form.acc['q:' + qq.key]; renderForm();
+      });
+    });
+
+    $('today').textContent = editingId ? findRec(editingId).fecha : todayStr();
+
+    var m = $('match'), status = matchStatus(snNorm(form.serial), info);
+    m.className = 'match' + (status ? ' ' + status.cls : '');
+    m.textContent = status ? status.text + (status.cls === 'ok' ? (form.acc.serial ? '. Compruébalo con la etiqueta del escáner' : '') : '. Explica qué pasa en Comentarios') : '';
+
+    $('btnSave').textContent = editingId ? 'Guardar cambios' : 'Guardar y siguiente';
+    var note = !state.sheets[state.floor] ? 'Sin Excel para ' + state.floor + ': no hay sugerencias. Pulsa «Importar».'
+      : unknown ? 'No está en el mapa de ' + state.floor + '. Revisa lado y número; si es nueva, se guarda igual.' : '';
+    $('stationNote').textContent = note;
+    $('stationNote').classList.toggle('hidden', !note);
+
+    renderHistory(info);
+    markSelected();
+    persistDraft();
+  }
+  // Compara con el último serial conocido (hoja o revisión anterior)
+  function matchStatus(sn, info) {
+    var expected = info && info.cur && info.cur.serial;
+    if (editingId && info) expected = findRec(editingId).esperado;
+    if (!sn || !expected) return null;
+    if (sn === expected) return { cls: 'ok', text: '✓ Coincide con el último registro', match: true };
+    var oz = function (s) { return s.replace(/O/g, '0'); };
+    if (oz(sn) === oz(expected)) return { cls: 'warn', text: '≈ Solo cambia una O por un 0 (' + expected + ')', match: false };
+    return { cls: 'bad', text: '✗ No coincide: antes era ' + expected, match: false };
+  }
+
+  function renderHistory(info) {
+    var box = $('hist');
+    var items = info ? info.hist.map(function (r) { return recData(r, floorQuestions()); }) : [];
+    var sheet = info && info.sheet;
+    if (sheet && (sheet.fecha || sheet.serial) && !items.some(function (i) { return i.fecha === sheet.fecha && i.serial === sheet.serial; })) items.push(sheet);
+    box.classList.toggle('hidden', !items.length);
+    if (!items.length) return;
+    $('histTitle').textContent = 'Historial (' + items.length + ')' + (info.problems.length ? ' · ' + info.problems.join(' · ') : '');
+    $('histTitle').classList.toggle('bad', info.problems.length > 0);
+    $('histList').innerHTML = items.map(function (it) {
+      var bad = problemsOf(it, floorQuestions()), tickets = it.tickets.filter(Boolean);
+      return '<div class="h-item"><div class="h-head"><b>' + esc(it.fecha || 'sin fecha') + '</b> <span>' + esc(it.login) + '</span>' +
+        '<span class="pill ' + (it.rec ? 'app' : 'none') + '">' + (it.rec ? (it.rec.porEnviar ? 'app · sin enviar' : 'app') : 'Excel') + '</span></div>' +
+        '<div class="sn">' + esc(it.serial || 'sin serial') + (it.modelo ? ' · ' + esc(it.modelo) : '') + '</div>' +
+        (bad.length ? '<div class="h-bad">' + esc(bad.join(' · ')) + '</div>' : '') +
+        (tickets.length ? '<div>Tickets: ' + esc(tickets.join(', ')) + '</div>' : '') +
+        (it.comentario ? '<div class="h-muted">' + esc(it.comentario) + '</div>' : '') +
+        (it.rec ? '<div class="h-actions"><button type="button" tabindex="-1" data-edit="' + it.rec.id + '">Corregir</button><button type="button" tabindex="-1" data-del="' + it.rec.id + '">Borrar</button></div>' : '') +
+        '</div>';
+    }).join('');
+  }
+
+  // Campos de texto
+  function setVal(id, v) { if ($(id).value !== (v || '')) $(id).value = v || ''; }
+  function fillInputs() {
+    setVal('number', form.number); setVal('serial', form.serial); setVal('comment', form.comment);
+    setVal('ticket1', form.ticket1); setVal('ticket2', form.ticket2); setVal('ticket3', form.ticket3);
+  }
+  $('number').addEventListener('input', function (e) {
+    var v = state.side === 'Otra' ? e.target.value : e.target.value.replace(/\s+/g, '');
+    setStation(function () { form.number = v; });
+  });
+  $('serial').addEventListener('input', function (e) {
+    var el = e.target, pos = el.selectionStart, v = snNorm(el.value);
+    if (v !== el.value) { el.value = v; try { el.setSelectionRange(pos, pos); } catch (x) {} }
+    form.serial = v; delete form.acc.serial; renderForm();
+  });
+  ['comment', 'ticket1', 'ticket2', 'ticket3'].forEach(function (id) {
+    $(id).addEventListener('input', function (e) {
+      form[id] = e.target.value; delete form.acc[id];
+      e.target.parentNode.classList.toggle('has-sug', !!e.target.dataset.sug && !e.target.value);
+      persistDraft();
+    });
+  });
+  Object.keys(PLACEHOLDERS).forEach(function (id) {
+    $(id).addEventListener('keydown', function (e) { if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) acceptText(id); });
+    $(id).parentNode.querySelector('.use').addEventListener('click', function () { acceptText(id); $(id).focus(); });
+  });
+  $('login').addEventListener('change', function (e) { state.login = e.target.value; save(); });
+  $('zoneSel').addEventListener('change', function (e) { state.zone = e.target.value; renderForm(); });
+
+  // ---------- Guardar ----------
+  $('btnSave').addEventListener('click', function () {
+    var info = currentInfo(), st = info ? info.estacion : currentName(), qs = floorQuestions();
+    var missing = [];
+    if (!state.login) missing.push('login');
+    if (!st) missing.push('número de estación');
+    if (!snNorm(form.serial)) missing.push('serial');
+    qs.forEach(function (q) { if (!form.answers[q.key]) missing.push(q.short.toLowerCase()); });
+    if (missing.length) { toast('Falta: ' + missing.join(', ')); return; }
+
+    // Corregir conserva la fecha original; una revisión nueva se añade al historial
+    var old = editingId ? findRec(editingId) : null, status = matchStatus(snNorm(form.serial), info);
+    var rec = {
+      id: old ? old.id : uid(), floor: state.floor, zona: state.zone, lado: state.side, numero: form.number, estacion: st,
+      serial: snNorm(form.serial), esperado: old ? old.esperado : (info && info.cur ? info.cur.serial : ''), coincide: status ? status.match : null,
+      modelo: form.modelo, fecha: old ? old.fecha : todayStr(), login: state.login,
+      ticket1: form.ticket1.trim(), ticket2: form.ticket2.trim(), ticket3: form.ticket3.trim(), comentario: form.comment.trim(), ts: old ? old.ts : Date.now()
+    };
+    qs.forEach(function (q) { rec[q.key] = form.answers[q.key]; });
+    rec.porEnviar = true;
+
+    var today = old ? [] : history(state.floor, st).filter(function (r) { return r.fecha === rec.fecha; });
+    if (today.length && !confirm(st + ' ya tiene una revisión de hoy. ¿Reemplazarla?')) return;
+    state.records = state.records.filter(function (r) { return today.indexOf(r) < 0 && r.id !== rec.id; });
+    state.records.push(rec);
+    toast((old ? 'Actualizada ' : 'Guardada ') + st);
+    editingId = null; form = emptyForm(); fillInputs(); renderAll();
+    $('number').focus();
+    if (excel.listo) enviar([rec]);
+  });
+  $('btnClear').addEventListener('click', function () {
+    if (isDirty() && !confirm('¿Limpiar la ficha? Se pierde lo que no hayas guardado.')) return;
+    editingId = null; form = emptyForm(); fillInputs(); renderAll(); $('number').focus();
+  });
+  function findRec(id) { for (var i = 0; i < state.records.length; i++) if (state.records[i].id === id) return state.records[i]; return null; }
+  function startEdit(rec) {
+    editingId = rec.id; state.zone = rec.zona; state.side = rec.lado;
+    form = Object.assign(emptyForm(), { number: rec.numero, serial: rec.serial, comment: rec.comentario || '', modelo: rec.modelo || '',
+      ticket1: rec.ticket1 || '', ticket2: rec.ticket2 || '', ticket3: rec.ticket3 || '' });
+    floorQuestions().forEach(function (q) { if (rec[q.key]) form.answers[q.key] = rec[q.key]; });
+    fillInputs();
+  }
+  function editRecord(id) {
+    var rec = findRec(id); if (!rec) return;
+    if (isDirty() && editingId !== id && !confirm('Tienes una ficha a medias. ¿Dejarla y abrir ' + rec.estacion + '?')) return;
+    startEdit(rec); renderAll();
+  }
+  function deleteRecord(id) {
+    var r = findRec(id);
+    if (!r || !confirm('¿Borrar la revisión de ' + r.estacion + ' del ' + r.fecha + '?' + (excel.listo && !r.porEnviar ? ' Lo que ya está escrito en el Excel no se deshace.' : ''))) return;
+    state.records = state.records.filter(function (x) { return x.id !== r.id; });
+    if (editingId === r.id) { editingId = null; form = emptyForm(); fillInputs(); }
+    renderAll();
+  }
+  $('histList').addEventListener('click', function (e) {
+    var ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
+    if (ed) editRecord(ed.dataset.edit); else if (del) deleteRecord(del.dataset.del);
+  });
+
+  // Carga una estación en la ficha (desde el mapa, el buscador o el estado global)
+  function selectStation(e) {
+    if (e.floor !== state.floor) { persistDraft(); state.floor = e.floor; restoreDraft(); }
+    var other = stationKey(currentName()) !== stationKey(e.estacion);
+    if (other && (!isDirty() || confirm('Tienes una ficha a medias en ' + state.floor + '. ¿Dejarla y abrir ' + e.estacion + '?'))) {
+      editingId = null; form = emptyForm();
+      var m = /^([AB])-(\d+)$/i.exec(e.estacion);
+      if (m && floorHasSides(e.floor)) { state.side = m[1].toUpperCase(); form.number = m[2]; } else { state.side = 'Otra'; form.number = e.estacion; }
+      state.zone = zoneLabel(e.zona);
+    }
+    state.view = 'trabajo'; fillInputs(); renderAll(); $('serial').focus({ preventScroll: true });
+  }
+
+  // ---------- Lista de revisiones de la planta ----------
+  function floorRecords() {
+    return state.records.filter(function (r) { return r.floor === state.floor; })
+      .sort(function (a, b) { return dateNum(b.fecha) - dateNum(a.fecha) || (b.ts || 0) - (a.ts || 0); });
+  }
+  function renderList() {
+    var recs = floorRecords(), t = $('list'), qs = floorQuestions();
+    $('listTitle').textContent = 'Revisiones guardadas en ' + state.floor + ' (' + recs.length + ')';
+    if (!recs.length) { t.innerHTML = '<tr><td class="empty-list">Todavía no hay revisiones en esta planta.</td></tr>'; return; }
+    var h = '<tr><th>Fecha</th><th>Estación</th><th>Zona</th><th>Modelo</th><th>S/N</th>' +
+      qs.map(function (q) { return '<th title="' + esc(q.header) + '">' + esc(q.short) + '</th>'; }).join('') +
+      '<th>Quién</th><th>Tickets</th><th>Comentarios</th><th></th></tr>';
+    recs.forEach(function (r) {
+      var snBad = r.coincide === false;
+      h += '<tr class="rec' + (r.id === editingId ? ' editing' : '') + '" data-id="' + r.id + '">' +
+        '<td>' + esc(r.fecha) + '</td><td><b>' + esc(r.estacion) + '</b></td><td>' + esc(r.zona) + '</td><td>' + esc(r.modelo) + '</td>' +
+        '<td class="sn' + (snBad ? ' bad' : '') + '"' + (snBad ? ' title="Antes: ' + esc(r.esperado) + '"' : '') + '>' + esc(r.serial) + '</td>' +
+        qs.map(function (q) { var v = r[q.key]; return '<td>' + (v === 'Si' ? '<span class="pill ok">Sí</span>' : v === 'No' ? '<span class="pill bad">No</span>' : '<span class="pill none">—</span>') + '</td>'; }).join('') +
+        '<td>' + esc(r.login) + '</td><td>' + esc([r.ticket1, r.ticket2, r.ticket3].filter(Boolean).join(', ')) + '</td>' +
+        '<td class="comment" title="' + esc(r.comentario) + '">' + esc(r.comentario) + '</td>' +
+        '<td><button class="icon-btn" data-del="' + r.id + '" title="Borrar">✕</button></td></tr>';
+    });
+    t.innerHTML = h;
+  }
+  $('list').addEventListener('click', function (e) {
+    var del = e.target.closest('[data-del]');
+    if (del) { deleteRecord(del.dataset.del); return; }
+    var tr = e.target.closest('tr.rec'); if (tr) editRecord(tr.dataset.id);
+  });
+
+  // ---------- Vistas ----------
+  function renderTop() {
+    $('floorSel').innerHTML = FLOORS.map(function (f) { return '<option' + (f === state.floor ? ' selected' : '') + '>' + esc(f) + '</option>'; }).join('');
+    var list = stations(state.floor), year = String(thisYear);
+    var done = list.filter(function (e) { return String(stationState(e).fecha).slice(-4) === year; }).length;
+    $('count').textContent = done + ' de ' + list.length + ' revisadas este año';
+    var v = $('viewChips'); v.innerHTML = '';
+    Object.keys(VIEWS).forEach(function (k) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip' + (k === state.view ? ' is-active' : ''); b.textContent = VIEWS[k];
+      b.addEventListener('click', function () { state.view = k; save(); renderAll(); });
+      v.appendChild(b);
+    });
+    $('workView').classList.toggle('hidden', state.view !== 'trabajo');
+    $('globalView').classList.toggle('hidden', state.view !== 'global');
+    $('seqView').classList.toggle('hidden', state.view !== 'secuencia');
+    $('tip').classList.add('hidden');
+    renderExcel();
+  }
+  function renderAll() {
+    renderTop(); renderForm(); renderList();
+    if (state.view === 'trabajo') renderMap();
+    if (state.view === 'global') renderGlobal();
+    if (state.view === 'secuencia') showSequence();
+  }
+  function setFloor(f) {
+    if (f === state.floor) return;
+    persistDraft(); // la ficha a medias se queda guardada en su planta
+    state.floor = f; restoreDraft();
+  }
+  $('floorSel').addEventListener('change', function (e) { setFloor(e.target.value); renderAll(); });
+
+  // ---------- Secuencia de escáneres ----------
+  // Va en secuencia.html dentro de un iframe del mismo origen: aquí solo se ajusta su alto y se le pide reproducir.
+  function showSequence() {
+    var fr = $('seqFrame');
+    var top = fr.getBoundingClientRect().top + window.scrollY;
+    fr.style.height = Math.max(480, window.innerHeight - top) + 'px';
+  }
+  // Desde la ficha: reproduce la secuencia para la estación en curso y al terminar vuelve a la ficha
+  $('btnConfigurar').addEventListener('click', function () {
+    var seq = $('seqFrame').contentWindow.Secuencia;
+    if (!seq) { toast('La secuencia todavía se está cargando'); return; }
+    state.view = 'secuencia'; save(); renderAll();
+    $('seqFrame').contentWindow.focus();
+    seq.reproducir(currentName(), function (completa) {
+      state.view = 'trabajo'; save(); renderAll(); window.focus();
+      if (completa) toast('Secuencia terminada. Repasa las comprobaciones y guarda');
+    });
+  });
+
+  // ---------- Mapa ----------
   // Filtro por fecha de revisión (independiente del de estado: se combinan). Las fechas de la hoja son dd/mm/aaaa
   var DATE_FILTERS = { any: 'Cualquiera', today: 'Hoy', d7: 'Últimos 7 días', d30: 'Últimos 30 días', year: 'Este año', old: 'Año anterior o antes', none: 'Sin fecha' };
   function dateOf(s) {
@@ -580,42 +585,44 @@
     if (to && !(d && d <= to)) return false;
     return true;
   }
+
+  function mapStatus(it) { return it.status + '-st'; }
   function mapMatch(it) {
-    var f = state.mapFilter;
-    return (f === 'all' || (f === 'pend' && it.pending) || (f === 'no' && it.hasNo) || (f === 'app' && !!it.rec)) &&
+    return (state.mapFilter === 'all' || it.status === state.mapFilter) &&
       dateMatch(it, state.mapDate, isoDate(state.mapFrom), isoDate(state.mapTo));
   }
   var mapItems = [];
   function renderMapBar() {
-    var sides = { all: 'Toda la planta', B: 'Lado B (oeste)', A: 'Lado A (este)' }, sideNames = Object.keys(sides).map(function (k) { return sides[k]; });
-    chipGroup($('mapSideChips'), sideNames, sides[state.mapSide], function (v) {
-      state.mapSide = Object.keys(sides).filter(function (k) { return sides[k] === v; })[0]; save(); renderMap();
-    });
-    var n = function (fn) { return mapItems.filter(fn).length; };
-    var filters = {
-      all: 'Todas · ' + mapItems.length,
-      pend: 'Pendientes · ' + n(function (i) { return i.pending; }),
-      no: 'Con algún No · ' + n(function (i) { return i.hasNo; }),
-      app: 'Revisadas en la app · ' + n(function (i) { return !!i.rec; })
+    var sides = { all: 'Toda la planta', B: 'Lado B (oeste)', A: 'Lado A (este)' };
+    var group = function (el, labels, current, onPick) {
+      el.innerHTML = '';
+      Object.keys(labels).forEach(function (k) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'chip' + (k === current ? ' is-active' : ''); b.innerHTML = labels[k];
+        b.addEventListener('click', function () { onPick(k); });
+        el.appendChild(b);
+      });
     };
-    chipGroup($('mapFilterChips'), Object.keys(filters).map(function (k) { return filters[k]; }), filters[state.mapFilter], function (v) {
-      state.mapFilter = Object.keys(filters).filter(function (k) { return filters[k] === v; })[0]; save(); renderMap();
+    group($('mapSideChips'), sides, state.mapSide, function (k) { state.mapSide = k; save(); renderMap(); });
+    var n = function (fn) { return mapItems.filter(fn).length; };
+    var filters = { all: 'Todas · ' + mapItems.length };
+    Object.keys(STATUS).forEach(function (k) {
+      var c = n(function (i) { return i.status === k; });
+      if (k !== 'none' || c) filters[k] = '<i class="dot ' + k + '-st"></i>' + STATUS[k] + ' · ' + c;
     });
+    group($('mapFilterChips'), filters, state.mapFilter, function (k) { state.mapFilter = k; save(); renderMap(); });
     // Fecha de revisión: los números cuentan cuántas estaciones cumplen esa fecha (con el rango Desde/Hasta aplicado)
     var from = isoDate(state.mapFrom), to = isoDate(state.mapTo), dates = {};
     Object.keys(DATE_FILTERS).forEach(function (k) { dates[k] = DATE_FILTERS[k] + ' · ' + n(function (i) { return dateMatch(i, k, from, to); }); });
-    chipGroup($('mapDateChips'), Object.keys(dates).map(function (k) { return dates[k]; }), dates[state.mapDate], function (v) {
-      state.mapDate = Object.keys(dates).filter(function (k) { return dates[k] === v; })[0]; renderMap();
-    });
+    group($('mapDateChips'), dates, state.mapDate, function (k) { state.mapDate = k; renderMap(); });
     if ($('dateFrom').value !== state.mapFrom) $('dateFrom').value = state.mapFrom;
     if ($('dateTo').value !== state.mapTo) $('dateTo').value = state.mapTo;
     var on = [];
-    if (state.mapFilter !== 'all') on.push(filters[state.mapFilter].split(' · ')[0]);
     if (state.mapDate !== 'any') on.push(DATE_FILTERS[state.mapDate]);
     var dmy = function (s) { return s ? s.split('-').reverse().join('/') : '…'; };
     if (state.mapFrom || state.mapTo) on.push(dmy(state.mapFrom) + ' → ' + dmy(state.mapTo));
     var b = $('btnFilters');
-    b.textContent = (filtersOpen ? '▴ ' : '▾ ') + 'Filtros' + (on.length ? ' · ' + on.join(' · ') : '');
+    b.textContent = (filtersOpen ? '▴ ' : '▾ ') + 'Fechas' + (on.length ? ' · ' + on.join(' · ') : '');
     b.classList.toggle('is-active', on.length > 0);
     b.setAttribute('aria-expanded', filtersOpen);
     $('mapFilters').classList.toggle('hidden', !filtersOpen);
@@ -625,10 +632,17 @@
   ['dateFrom', 'dateTo'].forEach(function (id) {
     $(id).addEventListener('change', function (e) { state[id === 'dateFrom' ? 'mapFrom' : 'mapTo'] = e.target.value; renderMap(); });
   });
+  function markSelected() {
+    var st = stationKey(currentName());
+    each(document.querySelectorAll('#map [data-k], #mapLists [data-k]'), function (el) {
+      var it = mapItems[+el.dataset.k];
+      el.classList.toggle('sel', !!it && !!st && stationKey(it.estacion) === st);
+    });
+  }
   function renderMap() {
-    var sh = floorSheet(), el = $('map'), lists = $('mapLists');
+    var el = $('map'), lists = $('mapLists');
     $('tip').classList.add('hidden');
-    mapItems = sh ? sh.rows.map(function (r, i) { return stationInfo(i); }).filter(function (it) { return it.estacion; }) : [];
+    mapItems = stations(state.floor).map(stationState);
     var groups = {}, others = [];
     mapItems.forEach(function (it, k) {
       it.k = k; it.p = parseStation(it.estacion);
@@ -638,35 +652,28 @@
     var hasPlan = Object.keys(groups).length > 0;
     $('mapSideChips').classList.toggle('hidden', !hasPlan);
     el.style.height = '';
-    if (!sh) { el.className = 'map empty'; el.textContent = 'Importa el Excel de estaciones para ver el mapa de ' + state.floor + '.'; lists.innerHTML = ''; return; }
 
     var byStation = function (a, b) { return a.zona.localeCompare(b.zona) || a.estacion.localeCompare(b.estacion, undefined, { numeric: true }); };
     var unplaced = others;
-    if (hasPlan) drawFloor(el, groups);
-    else {
-      // Sin numeración A/B (Floor 1): se coloca por el nombre; lo que no se reconoce va a la lista de abajo
-      var regions = { west: [], center: [] }; unplaced = [];
-      others.forEach(function (it) { var r = regionOf(it); if (r) regions[r].push(it); else unplaced.push(it); });
-      if (regions.west.length || regions.center.length) drawFree(el, regions, byStation);
-      else { el.className = 'map empty'; el.textContent = state.floor + ' todavía no tiene plano: sus estaciones van abajo, por zona.'; }
-    }
-
     var chips = function (list) {
       return '<div class="chips">' + list.map(function (it) { return miniBtn(it, it.estacion); }).join('') + '</div>';
     };
-    var section = function (id, title, body) { return '<details class="map-sec" data-sec="' + id + '"' + (openSecs[id] ? ' open' : '') + '><summary>' + title + '</summary>' + body + '</details>'; };
-    var pend = mapItems.filter(function (i) { return i.pending; }).sort(byStation);
+    if (!hasPlan) {
+      // Sin numeración A/B (Floor 1): se coloca por el nombre; lo que no se reconoce va debajo, por zona
+      var regions = { west: [], center: [] }; unplaced = [];
+      others.forEach(function (it) { var r = regionOf(it); if (r) regions[r].push(it); else unplaced.push(it); });
+      drawFree(el, regions, byStation);
+    }
     var html = '';
-    html += section('pend', 'Pendientes: fecha de ' + (thisYear - 1) + ' o anterior (' + pend.length + ')', pend.length ? chips(pend) : '<p class="sub">Ninguna. Todo revisado este año.</p>');
     if (unplaced.length) {
       var zones = groupByZone(unplaced.sort(byStation), 'Sin zona');
-      html += section('fuera', (hasPlan ? 'Fuera del plano' : 'Sin ubicar en el plano') + ' (' + unplaced.length + ')',
-        hasPlan ? chips(unplaced) : Object.keys(zones).map(function (z) { return '<div class="free-t" style="margin-top:10px">' + esc(z) + ' (' + zones[z].length + ')</div>' + chips(zones[z]); }).join(''));
+      html = '<h3>' + (hasPlan ? 'Fuera del plano' : 'Resto de la planta') + ' (' + unplaced.length + ')</h3>' +
+        (hasPlan ? chips(unplaced) : '<div class="zones">' + Object.keys(zones).map(function (z) { return '<div><div class="free-t">' + esc(z) + ' (' + zones[z].length + ')</div>' + chips(zones[z]); }).join('</div>') + '</div></div>');
     }
     lists.innerHTML = html;
-    each(lists.querySelectorAll('details'), function (d) { d.addEventListener('toggle', function () { openSecs[d.dataset.sec] = d.open; }); });
+    if (hasPlan) drawFloor(el, groups);
+    markSelected();
   }
-  var openSecs = {}; // secciones de abajo desplegadas (empiezan plegadas)
   // Agrupa por zona sin distinguir mayúsculas, tildes ni paréntesis ('PS West' = 'ps West'); manda el primer nombre visto
   function groupByZone(list, fallback) {
     var out = {}, names = {};
@@ -677,7 +684,7 @@
     return out;
   }
   function miniBtn(it, text) {
-    return '<button type="button" class="mini ' + mapStatus(it) + (it.hasNo ? ' has-no' : '') + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k + '" title="' + esc(it.estacion) + '">' + esc(text) + '</button>';
+    return '<button type="button" class="mini ' + mapStatus(it) + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k + '">' + esc(text) + '</button>';
   }
   // Floor 1: «ws…» (wsAFE2_GW…) = oeste (Llobregat); Problem Solve (PS…, zona PS…) = centro
   function regionOf(it) {
@@ -709,8 +716,9 @@
     var ramA = showA ? get('ramA', 1) : none(), rioA = showA ? get('rioA', -1) : none();
 
     // El mapa ocupa el ancho disponible y el alto de la ventana. Si no caben en una fila, van en zigzag (dos filas)
-    var W = el.clientWidth, top = el.getBoundingClientRect().top + window.scrollY;
-    var H = Math.round(Math.max(520, Math.min(1000, window.innerHeight - top - 16)));
+    var pane = $('workMain'), used = el.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+    var W = el.clientWidth, free = window.innerWidth < 900 ? 560 : pane.clientHeight - used - 16;
+    var H = Math.round(Math.max(460, Math.min(1000, free)));
     el.style.height = H + 'px';
     var PAD = 12, CEN = 18, cx = W / 2;
     var nRow = Math.max(tibB.length, tibA.length, marB.length, marA.length, 2);
@@ -726,7 +734,7 @@
     var L = PAD + bw / 2, R = W - PAD - bw / 2, yT = PAD + bh / 2, yB = H - PAD - bh / 2, html = '';
 
     function box(it, x, y) {
-      html += '<button type="button" class="stn ' + mapStatus(it) + (it.hasNo ? ' has-no' : '') + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k +
+      html += '<button type="button" class="stn ' + mapStatus(it) + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k +
         '" style="left:' + x.toFixed(1) + 'px;top:' + y.toFixed(1) + 'px;width:' + bw + 'px;height:' + bh + 'px;font-size:' + fs + 'px">' + it.p.n + '</button>';
     }
     function row(list, a, b, y, dir) {
@@ -737,8 +745,8 @@
     }
     function label(text, x, y, vertical) { html += '<div class="map-label' + (vertical ? ' v' : '') + '" style="left:' + x + 'px;top:' + y + 'px">' + text + '</div>'; }
     function half(letter, x, list) {
-      var p = list.filter(function (i) { return i.pending; }).length, no = list.filter(function (i) { return i.hasNo; }).length;
-      html += '<div class="map-half" style="left:' + x + 'px;top:' + (H / 2) + 'px"><b>' + letter + '</b>' + list.length + ' estaciones<br>' + p + ' pendientes · ' + no + ' con algún No</div>';
+      var p = list.filter(function (i) { return i.status === 'pend'; }).length, no = list.filter(function (i) { return i.status === 'bad'; }).length;
+      html += '<div class="map-half" style="left:' + x + 'px;top:' + (H / 2) + 'px"><b>' + letter + '</b>' + list.length + ' estaciones<br>' + p + ' pendientes · ' + no + ' con problemas</div>';
     }
     var colW = zigV ? 2 * bw + 4 : bw, inner = colW + 16;  // ancho de una columna y separación de sus etiquetas
     var yLabT = PAD + band + 13, yLabB = H - PAD - band - 13;
@@ -768,70 +776,26 @@
     el.innerHTML = html;
   }
 
-  // Vista previa al pasar el ratón; clic = ficha completa
+  // Vista previa al pasar el ratón; clic = cargar en la ficha
   function showTip(target) {
-    var it = mapItems[+target.dataset.k], sh = floorSheet(); if (!it || !sh) return;
-    var tip = $('tip');
-    tip.innerHTML = '<h4>' + esc(it.estacion) + '<span>' + esc(it.zona) + '</span></h4>' +
-      '<div class="sn">' + (it.serial ? '<span class="sn">' + esc(it.serial) + '</span>' : '<span class="muted">sin serial</span>') + (it.modelo ? ' · ' + esc(it.modelo) : '') + '</div>' +
-      '<div class="pills">' + sh.questions.map(function (q) {
-        var v = it.answers[q.key];
-        return '<span class="pill ' + (v === 'Si' ? 'ok' : v === 'No' ? 'bad' : 'muted') + '">' + esc(q.short) + ' ' + (v === 'Si' ? 'Sí' : v || '—') + '</span>';
-      }).join('') + '</div>' +
-      '<div>' + (it.fecha ? esc(it.fecha) : '<span class="muted">sin fecha</span>') + (it.login ? ' · ' + esc(it.login) : '') +
-      (it.pending ? ' <span class="pill warn">pendiente</span>' : '') + (it.rec ? ' <span class="pill app">revisada en la app</span>' : '') + '</div>' +
-      (it.tickets.length ? '<div>Tickets: ' + esc(it.tickets.join(', ')) + '</div>' : '') +
-      (it.comentario ? '<div class="muted">' + esc(it.comentario.length > 90 ? it.comentario.slice(0, 90) + '…' : it.comentario) + '</div>' : '') +
-      '<div class="muted" style="margin-top:6px;font-size:12px">Clic para ver todo</div>';
+    var it = mapItems[+target.dataset.k]; if (!it) return;
+    var tip = $('tip'), c = it.cur, qs = floorQuestions();
+    tip.innerHTML = '<h4>' + esc(it.estacion) + '<span>' + esc(zoneLabel(it.zona)) + '</span></h4>' +
+      (!c ? '<div class="muted">Sin datos: importa el Excel o revísala</div>' :
+        '<div class="sn">' + esc(c.serial || 'sin serial') + (c.modelo ? ' · ' + esc(c.modelo) : '') + '</div>' +
+        '<div class="pills">' + qs.map(function (q) {
+          var v = c.answers[q.key];
+          return '<span class="pill ' + (v === 'Si' ? 'ok' : v === 'No' ? 'bad' : 'none') + '">' + esc(q.short) + ' ' + (v === 'Si' ? 'Sí' : v || '—') + '</span>';
+        }).join('') + '</div>' +
+        '<div>' + esc(c.fecha || 'sin fecha') + (c.login ? ' · ' + esc(c.login) : '') + '</div>' +
+        (c.mismatch ? '<div class="h-bad">S/N distinto al anterior</div>' : '') +
+        (c.tickets.filter(Boolean).length ? '<div>Tickets: ' + esc(c.tickets.filter(Boolean).join(', ')) + '</div>' : '') +
+        (c.comentario ? '<div class="muted">' + esc(c.comentario.length > 90 ? c.comentario.slice(0, 90) + '…' : c.comentario) + '</div>' : ''));
     tip.classList.remove('hidden');
     var r = target.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight;
     var x = r.right + 10; if (x + tw > window.innerWidth - 8) x = r.left - tw - 10; if (x < 8) x = 8;
     var y = Math.min(Math.max(8, r.top + r.height / 2 - th / 2), window.innerHeight - th - 8);
     tip.style.left = x + 'px'; tip.style.top = y + 'px';
-  }
-  function openStation(k) {
-    var it = mapItems[k], sh = floorSheet(); if (!it || !sh) return;
-    var r = sh.rows[it.index];
-    $('tip').classList.add('hidden');
-    var val = function (v) {
-      var yn = yesNo(v);
-      return yn ? '<span class="pill ' + (yn === 'Si' ? 'ok' : 'bad') + '">' + (yn === 'Si' ? 'Sí' : 'No') + '</span>' : (cell(v) ? esc(v) : '<span class="muted">—</span>');
-    };
-    var rows = sh.headers.map(function (h, j) {
-      var v = j === sh.map.fecha ? fixDate(r[j]) : r[j];
-      return cell(h) || cell(v) ? '<tr><th>' + esc(cell(h) || 'Columna ' + (j + 1)) + '</th><td>' + val(v) + '</td></tr>' : '';
-    }).join('');
-    var html = '<h2>' + esc(it.estacion) + '</h2><p class="sub">' + esc(it.zona) + ' · ' + esc(state.floor) +
-      (it.pending ? ' · <span class="pill warn">pendiente</span>' : '') + (it.hasNo ? ' · <span class="pill bad">algún No</span>' : '') + '</p>' +
-      '<h3>En la hoja</h3><table class="kv">' + rows + '</table>';
-    if (it.rec) {
-      var rec = it.rec;
-      html += '<h3>Revisión guardada en la app (falta pasarla a la hoja)</h3><table class="kv">' +
-        [['Fecha', rec.fecha], ['Quién', rec.login], ['S/N', rec.serial + (rec.coincide === false ? ' (en la hoja: ' + rec.esperado + ')' : '')], ['Modelo', rec.modelo]]
-          .concat(sh.questions.map(function (q) { return [q.header, rec[q.key]]; }))
-          .concat([['Tickets', TICKET_KEYS.map(function (k) { return rec[k]; }).filter(Boolean).join(', ')], ['Comentarios', rec.comentario]])
-          .map(function (p) { return '<tr><th>' + esc(p[0]) + '</th><td>' + val(p[1]) + '</td></tr>'; }).join('') + '</table>';
-    }
-    html += '<div class="actions"><span class="spacer"></span><button class="chip" id="stClose">Cerrar</button>' +
-      '<button class="chip primary" id="stOpen">' + (it.rec ? 'Corregir revisión' : 'Revisar esta estación') + '</button></div>';
-    $('stBody').innerHTML = html;
-    $('stClose').addEventListener('click', function () { $('stDlg').close(); });
-    $('stOpen').addEventListener('click', function () { openInFicha(it); });
-    $('stDlg').showModal();
-  }
-  function openInFicha(it) {
-    if (formHasData() && !confirm('Tienes una ficha a medias en ' + state.floor + '. ¿Sustituirla por ' + it.estacion + '?')) return;
-    $('stDlg').close();
-    state.view = 'ficha';
-    if (it.rec) startEdit(it.rec);
-    else {
-      editingId = null; form = emptyForm();
-      var m = /^([AB])-(.+)$/i.exec(it.estacion);
-      if (m) { state.side = m[1].toUpperCase(); form.number = m[2]; } else { state.side = 'Otra'; form.number = it.estacion; }
-      state.zone = zoneLabel(it.zona);
-      checkPrefill(); fillInputs();
-    }
-    renderAll(); window.scrollTo(0, 0); $('serial').focus();
   }
   ['map', 'mapLists'].forEach(function (id) {
     var el = $(id);
@@ -839,28 +803,72 @@
     el.addEventListener('mouseout', function (e) { if (e.target.closest('[data-k]')) $('tip').classList.add('hidden'); });
     el.addEventListener('focusin', function (e) { var t = e.target.closest('[data-k]'); if (t) showTip(t); });
     el.addEventListener('focusout', function () { $('tip').classList.add('hidden'); });
-    el.addEventListener('click', function (e) { var t = e.target.closest('[data-k]'); if (t) openStation(+t.dataset.k); });
+    el.addEventListener('click', function (e) { var t = e.target.closest('[data-k]'); if (t) selectStation(mapItems[+t.dataset.k].entry); });
   });
   var resizeT;
   window.addEventListener('resize', function () {
     clearTimeout(resizeT);
-    resizeT = setTimeout(function () { if (state.view === 'mapa') renderMap(); if (state.view === 'secuencia') showSequence(); }, 120);
+    resizeT = setTimeout(function () { if (state.view === 'trabajo') renderMap(); if (state.view === 'secuencia') showSequence(); }, 120);
   });
-  window.addEventListener('scroll', function () { $('tip').classList.add('hidden'); }, { passive: true });
+  document.addEventListener('scroll', function () { $('tip').classList.add('hidden'); }, { passive: true, capture: true });
+
+  // ---------- Estado global ----------
+  var globalFilter = 'bad', globalFloor = '';
+  function renderGlobal() {
+    var all = [];
+    var floors = FLOORS.map(function (f) { var l = stations(f).map(stationState); all = all.concat(l); return { floor: f, list: l }; });
+    var count = function (list, k) { return list.filter(function (i) { return i.status === k; }).length; };
+    var card = function (title, list, floor) {
+      var keys = Object.keys(STATUS);
+      return '<button type="button" class="g-card' + (floor === globalFloor ? ' is-active' : '') + '" data-floor="' + esc(floor) + '">' +
+        '<span class="label">' + esc(title) + '</span><b>' + list.length + '</b> estaciones' +
+        '<span class="bar">' + keys.map(function (k) { return '<i class="' + k + '-st" style="flex:' + count(list, k) + '"></i>'; }).join('') + '</span>' +
+        '<span class="g-legend">' + keys.filter(function (k) { return count(list, k); }).map(function (k) {
+          return '<span><i class="dot ' + k + '-st"></i>' + STATUS[k] + ' ' + count(list, k) + '</span>';
+        }).join('') + '</span></button>';
+    };
+    var scope = globalFloor ? all.filter(function (i) { return i.floor === globalFloor; }) : all;
+    var errors = {};
+    scope.forEach(function (i) { i.problems.forEach(function (p) { errors[p] = (errors[p] || 0) + 1; }); });
+    var errorList = Object.keys(errors).sort(function (a, b) { return errors[b] - errors[a]; });
+    var rows = scope.filter(function (i) { return globalFilter === 'all' || i.status === globalFilter; });
+    var filters = { bad: STATUS.bad, pend: STATUS.pend, ok: STATUS.ok, all: 'Todas' };
+
+    $('globalBody').innerHTML =
+      (Object.keys(state.sheets).length ? '' : '<p class="note">Todavía no has importado el Excel: solo se ve el mapa y lo revisado en la app.</p>') +
+      '<div class="g-cards">' + card('Todo el edificio', all, '') + floors.map(function (f) { return card(f.floor, f.list, f.floor); }).join('') + '</div>' +
+      '<div class="g-errors"><span class="label">Errores' + (globalFloor ? ' en ' + esc(globalFloor) : '') + '</span>' +
+        (errorList.length ? errorList.map(function (p) { return '<span class="pill bad">' + esc(p) + ' · ' + errors[p] + '</span>'; }).join('') : '<span class="muted">Ninguno registrado</span>') + '</div>' +
+      '<div class="chips g-filters">' + Object.keys(filters).map(function (k) {
+        return '<button type="button" class="chip' + (k === globalFilter ? ' is-active' : '') + '" data-gf="' + k + '">' + filters[k] + ' · ' + (k === 'all' ? scope.length : count(scope, k)) + '</button>';
+      }).join('') + '</div>' +
+      '<div class="panel table-wrap"><table>' + (rows.length ?
+        '<tr><th>Estado</th><th>Planta</th><th>Zona</th><th>Estación</th><th>Errores</th><th>Última revisión</th><th>Quién</th><th>S/N</th><th>Tickets</th><th>Comentarios</th></tr>' +
+        rows.map(function (i) {
+          var c = i.cur || { tickets: [] };
+          return '<tr class="rec" data-go="' + esc(i.floor) + '" data-st="' + esc(i.estacion) + '"><td><i class="dot ' + i.status + '-st"></i></td><td>' + esc(i.floor) + '</td><td>' + esc(zoneLabel(i.zona)) +
+            '</td><td><b>' + esc(i.estacion) + '</b></td><td class="h-bad">' + esc(i.problems.join(' · ')) + '</td><td>' + esc(c.fecha) + '</td><td>' + esc(c.login) +
+            '</td><td class="sn">' + esc(c.serial) + '</td><td>' + esc(c.tickets.filter(Boolean).join(', ')) + '</td><td class="comment" title="' + esc(c.comentario) + '">' + esc(c.comentario) + '</td></tr>';
+        }).join('') : '<tr><td class="empty-list">Ninguna estación en este estado.</td></tr>') + '</table></div>';
+  }
+  $('globalBody').addEventListener('click', function (e) {
+    var card = e.target.closest('[data-floor]'), f = e.target.closest('[data-gf]'), row = e.target.closest('[data-go]');
+    if (card) { globalFloor = card.dataset.floor; if (globalFloor) setFloor(globalFloor); renderAll(); }
+    else if (f) { globalFilter = f.dataset.gf; renderGlobal(); }
+    else if (row) selectStation(findStation(row.dataset.go, row.dataset.st));
+  });
 
   // ---------- Buscar ----------
-  // Vale B-3217, b3217, B 3217 o solo 3217 (salen la A y la B), y nombres (psafe3) en todas las plantas importadas
+  // Vale B-3217, b3217, B 3217 o solo 3217 (salen la A y la B), y nombres (psafe3) en todas las plantas
   function searchKey(s) { return String(s || '').toUpperCase().replace(/[\s\-_]+/g, ''); }
   function searchStations(q) {
     var raw = searchKey(q); if (!raw) return [];
     var digits = /^\d+$/.test(raw), out = [];
-    state.lists.floors.forEach(function (floor) {
-      var sh = state.sheets[floor]; if (!sh) return;
-      sh.rows.forEach(function (r) {
-        var st = cell(r[sh.map.estacion]); if (!st) return;
-        var key = searchKey(st), num = key.replace(/^[AB](?=\d+$)/, ''), at = key.indexOf(raw);
+    FLOORS.forEach(function (floor) {
+      stations(floor).forEach(function (e) {
+        var key = searchKey(e.estacion), num = key.replace(/^[AB](?=\d+$)/, ''), at = key.indexOf(raw);
         var rank = key === raw ? 0 : digits && num === raw ? 1 : at === 0 ? 2 : at > 0 ? 3 : -1;
-        if (rank >= 0) out.push({ rank: rank, floor: floor, estacion: st, zona: cell(r[sh.map.zona]) });
+        if (rank >= 0) out.push({ rank: rank, floor: floor, estacion: e.estacion, zona: e.zona, entry: e });
       });
     });
     return out.sort(function (a, b) {
@@ -879,27 +887,20 @@
     var q = $('searchInput').value;
     searchHits = searchStations(q); searchSel = Math.min(searchSel, Math.max(0, searchHits.length - 1));
     $('searchRes').innerHTML = !q.trim() ? '<p class="sub">Escribe la estación: B-3217, b3217 o solo 3217. Enter abre la primera.</p>'
-      : !Object.keys(state.sheets).length ? '<p class="sub">Primero importa el Excel de estaciones.</p>'
       : !searchHits.length ? '<p class="sub">Ninguna estación coincide.</p>'
       : searchHits.map(function (h, i) {
         return '<button type="button" data-i="' + i + '" class="' + (i === searchSel ? 'sel' : '') + '"><b>' + esc(h.estacion) + '</b><span>' + esc(zoneLabel(h.zona)) + ' · ' + esc(h.floor) + '</span></button>';
       }).join('');
   }
-  // Lleva al mapa de su planta, la marca y enseña su vista previa
+  // La carga en la ficha y queda marcada en el mapa de su planta
   function goToStation(h) {
     closeSearch();
-    if (state.floor !== h.floor) { persistDraft(); state.floor = h.floor; restoreDraft(); }
-    state.view = 'mapa'; state.mapFilter = 'all'; state.mapDate = 'any'; state.mapFrom = ''; state.mapTo = '';
+    state.mapFilter = 'all'; state.mapDate = 'any'; state.mapFrom = ''; state.mapTo = '';
     var p = parseStation(h.estacion);
     if (p && state.mapSide !== 'all' && state.mapSide !== p.side) state.mapSide = 'all';
-    renderAll();
-    var it = mapItems.filter(function (i) { return stationKey(i.estacion) === stationKey(h.estacion) && zoneKey(i.zona) === zoneKey(h.zona); })[0];
-    var el = it && (document.querySelector('#map [data-k="' + it.k + '"]') || document.querySelector('#mapLists [data-k="' + it.k + '"]'));
-    if (!el) return;
-    var det = el.closest('details'); if (det && !det.open) { det.open = true; openSecs[det.dataset.sec] = true; }
-    el.classList.add('found');
-    el.scrollIntoView({ block: 'nearest' });
-    setTimeout(function () { showTip(el); }, 60);
+    selectStation(h.entry);
+    var el = document.querySelector('#map .sel, #mapLists .sel');
+    if (el) el.scrollIntoView({ block: 'nearest' });
   }
   $('btnSearch').addEventListener('click', function () { if ($('searchPop').classList.contains('hidden')) openSearch(); else closeSearch(); });
   $('searchInput').addEventListener('input', function () { searchSel = 0; renderSearch(); });
@@ -925,16 +926,16 @@
   $('fileSheet').addEventListener('change', function (e) {
     var f = e.target.files[0]; if (!f) return;
     e.target.value = '';
-    var finish = function (msg) { listSig = ''; restoreDraft(); renderAll(); toast(msg); };
+    var finish = function (msg) { cache = {}; listSig = ''; restoreDraft(); renderAll(); toast(msg); };
     if (/\.xlsx$/i.test(f.name)) {
       f.arrayBuffer().then(readXlsx).then(function (sheets) {
         var done = [], skipped = [];
         sheets.forEach(function (s) {
-          var floor = state.lists.floors.filter(function (fl) { return zoneKey(fl) === zoneKey(s.name); })[0];
+          var floor = FLOORS.filter(function (fl) { return zoneKey(fl) === zoneKey(s.name); })[0];
           var err = floor ? importRows(s.rows, f.name, floor) : 'no es una planta';
           if (err) skipped.push(s.name); else done.push(floor + ' (' + state.sheets[floor].rows.length + ')');
         });
-        finish(done.length ? 'Cargadas: ' + done.join(', ') + (skipped.length ? ' · Sin usar: ' + skipped.join(', ') : '') : 'Ninguna pestaña coincide con las plantas del Editor');
+        finish(done.length ? 'Cargadas: ' + done.join(', ') + (skipped.length ? ' · Sin usar: ' + skipped.join(', ') : '') : 'Ninguna pestaña coincide con las plantas');
       }).catch(function (x) { toast('No se pudo leer el Excel: ' + x.message); });
     } else {
       var r = new FileReader();
@@ -950,26 +951,22 @@
   function lines(v) { return v.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean); }
   $('btnEditor').addEventListener('click', function () {
     $('edLogins').value = state.lists.logins.join('\n');
-    $('edZones').value = state.lists.zones.join('\n');
-    $('edFloors').value = state.lists.floors.join('\n');
     $('edModels').value = state.lists.models.join('\n');
     var names = Object.keys(state.sheets);
-    $('sheetInfo').textContent = names.length ? 'Hojas importadas: ' + names.map(function (n) { return n + ' (' + state.sheets[n].rows.length + ' filas, ' + state.sheets[n].questions.length + ' comprobaciones)'; }).join(' · ') : 'No hay hojas importadas.';
+    $('sheetInfo').textContent = names.length ? 'Hojas importadas: ' + names.map(function (n) { return n + ' (' + state.sheets[n].rows.length + ' filas, ' + state.sheets[n].file + ', ' + state.sheets[n].at + ')'; }).join(' · ') : 'No hay hojas importadas.';
     $('editor').showModal();
   });
   $('edCancel').addEventListener('click', function () { $('editor').close(); });
   $('edSave').addEventListener('click', function () {
-    var L = { logins: lines($('edLogins').value), zones: lines($('edZones').value), floors: lines($('edFloors').value), models: lines($('edModels').value) };
-    if (!L.zones.length || !L.floors.length) { toast('Tiene que haber al menos una zona y una planta'); return; }
-    Object.assign(state.lists, L);
-    if (L.floors.indexOf(state.floor) < 0) { state.floor = L.floors[0]; restoreDraft(); }
-    if (L.logins.indexOf(state.login) < 0) state.login = '';
+    state.lists.logins = lines($('edLogins').value);
+    state.lists.models = lines($('edModels').value);
+    if (state.lists.logins.indexOf(state.login) < 0) state.login = '';
     $('editor').close(); renderAll(); toast('Listas guardadas');
   });
   $('btnClearFloor').addEventListener('click', function () {
     var n = floorRecords().length;
     if (!n) { toast('No hay revisiones en ' + state.floor); return; }
-    if (confirm('¿Borrar las ' + n + ' revisiones de ' + state.floor + '? Exporta antes si las necesitas.')) {
+    if (confirm('¿Borrar las ' + n + ' revisiones de ' + state.floor + '? Haz antes una copia de seguridad si las necesitas.')) {
       state.records = state.records.filter(function (r) { return r.floor !== state.floor; });
       editingId = null; renderAll(); toast('Revisiones borradas');
     }
@@ -991,8 +988,118 @@
     r.readAsText(f); e.target.value = '';
   });
 
+  // ---------- Excel compartido (archivo sincronizado con OneDrive) ----------
+  var excel = { handle: null, listo: false, modificado: 0, cola: Promise.resolve() };
+  function pendientes() { return state.records.filter(function (r) { return r.porEnviar; }); }
+  function renderExcel() {
+    var b = $('btnExcel'), n = pendientes().length;
+    b.textContent = excel.listo ? '✓ Excel conectado' : excel.handle ? '🔗 Reconectar Excel' : '🔗 Conectar Excel';
+    b.title = excel.handle ? excel.handle.name + (excel.listo ? ' · clic para elegir otro' : '') : 'Elige el Excel sincronizado con OneDrive';
+    b.classList.toggle('connected', excel.listo);
+    $('btnEnviar').classList.toggle('hidden', !(excel.handle && n));
+    $('btnEnviar').textContent = '⤒ Enviar al Excel (' + n + ')';
+    $('btnImport').classList.toggle('hidden', excel.listo);
+  }
+  // Carga las pestañas de las plantas. Devuelve cuántas ha encontrado
+  function cargarPestanas(sheets, fileName) {
+    var n = 0;
+    sheets.forEach(function (s) {
+      var floor = FLOORS.filter(function (fl) { return zoneKey(fl) === zoneKey(s.name); })[0];
+      if (floor && !importRows(s.rows, fileName, floor)) n++;
+    });
+    if (n) { cache = {}; listSig = ''; }
+    return n;
+  }
+  function refrescar() {
+    return excel.handle.getFile().then(function (file) {
+      return file.arrayBuffer().then(readXlsx).then(function (sheets) {
+        if (!cargarPestanas(sheets, file.name)) throw new Error('ese Excel no tiene las pestañas de las plantas');
+        excel.modificado = file.lastModified; excel.listo = true;
+        renderAll();
+      });
+    });
+  }
+  function motivo(e) {
+    if (e && (e.name === 'NoModificationAllowedError' || e.name === 'InvalidStateError')) return 'el archivo está abierto o bloqueado. Ciérralo en Excel';
+    if (e && e.name === 'NotFoundError') return 'no encuentro el archivo. Vuelve a conectarlo';
+    if (e && e.name === 'NotAllowedError') return 'falta el permiso para escribir. Pulsa «Reconectar Excel»';
+    return (e && e.message) || String(e);
+  }
+  // Escribe las revisiones en el archivo, releyéndolo justo antes. De una en una
+  function enviar(recs) {
+    excel.cola = excel.cola.then(function () { return escribirRevisiones(recs); }).catch(function (e) {
+      toast('Guardado aquí, pero no en el Excel: ' + motivo(e)); renderAll();
+    });
+    return excel.cola;
+  }
+  async function escribirRevisiones(recs) {
+    var file = await excel.handle.getFile(), bytes = new Uint8Array(await file.arrayBuffer());
+    var sheets = await readXlsx(bytes.buffer), escritas = [], fuera = [], enviadas = 0;
+    recs = recs.filter(function (r) { return r.porEnviar && findRec(r.id) === r; }).sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
+    // una a una sobre los mismos bytes: si dos revisiones son de la misma estación, queda la última
+    for (var rec of recs) {
+      var sheet = sheets.find(function (s) { return zoneKey(s.name) === zoneKey(rec.floor); });
+      var hoja = sheet && analizarHoja(sheet.rows);
+      var res = !hoja || hoja.error ? { error: 'no encuentro la pestaña ' + rec.floor } : cambiosPara(hoja, sheet.rows, rec);
+      if (res.error) { fuera.push({ rec: rec, error: res.error }); continue; }
+      if (res.cells.length) {
+        bytes = await patchXlsx(bytes, { [sheet.path]: res.cells });
+        sheets = await readXlsx(bytes.slice().buffer);
+      }
+      escritas.push(rec);
+    }
+    if (escritas.length) {
+      if ((await excel.handle.getFile()).lastModified !== file.lastModified) throw new Error('el archivo ha cambiado mientras se escribía. Pulsa «Enviar al Excel»');
+      await conexion.escribir(excel.handle, bytes);
+      escritas.forEach(function (r) { r.porEnviar = false; });
+      enviadas = escritas.length;
+    }
+    // lo que el Excel no admite deja de estar pendiente: se avisa y se queda en el historial de la app
+    fuera.forEach(function (f) { f.rec.porEnviar = false; });
+    save();
+    await refrescar();
+    toast(fuera.length ? 'No escrito en el Excel: ' + fuera.map(function (f) { return f.rec.estacion + ' (' + f.error + ')'; }).join(', ')
+      : enviadas === 1 ? 'Escrito en el Excel: ' + escritas[0].estacion : 'Escritas ' + enviadas + ' revisiones en el Excel');
+  }
+  $('btnExcel').addEventListener('click', async function () {
+    if (!conexion.compatible()) { toast('Este navegador no puede escribir archivos. Usa Chrome o Edge'); return; }
+    try {
+      // Con un archivo ya elegido, el primer clic solo pide permiso; conectado, permite elegir otro
+      var handle = excel.handle && !excel.listo ? excel.handle : await conexion.elegir();
+      if (!(await conexion.pedirPermiso(handle))) { toast('Sin permiso no se puede escribir en el Excel'); return; }
+      var antes = excel.handle;
+      excel.handle = handle; excel.listo = false;
+      try { await refrescar(); } catch (e) { excel.handle = antes; throw e; }
+      await conexion.recordar(handle);
+      toast('Conectado a ' + handle.name + '. Al guardar se escribe en él');
+    } catch (e) {
+      if (e && e.name !== 'AbortError') toast('No se pudo conectar: ' + motivo(e));
+      renderExcel();
+    }
+  });
+  $('btnEnviar').addEventListener('click', async function () {
+    var recs = pendientes();
+    if (!recs.length || !excel.handle) return;
+    if (!(await conexion.pedirPermiso(excel.handle))) return;
+    if (!confirm('¿Escribir ' + recs.length + ' revisiones en ' + excel.handle.name + '?\n' + recs.map(function (r) { return r.estacion + ' · ' + r.fecha; }).slice(0, 12).join('\n'))) return;
+    excel.listo = true;
+    enviar(recs);
+  });
+  // Al volver a la ventana se releen los cambios de otras personas
+  window.addEventListener('focus', function () {
+    if (!excel.listo) return;
+    excel.cola = excel.cola.then(function () { return excel.handle.getFile(); })
+      .then(function (f) { if (f.lastModified !== excel.modificado) return refrescar(); })
+      .catch(function () {});
+  });
+
   load();
-  if (state.lists.floors.indexOf(state.floor) < 0) state.floor = state.lists.floors[0];
   restoreDraft();
   renderAll();
+  // Si ya se eligió un archivo otro día, se recupera solo
+  conexion.recordado().then(async function (handle) {
+    if (!handle) return;
+    excel.handle = handle; renderExcel();
+    if (await conexion.conPermiso(handle)) await refrescar();
+  }).catch(function (e) { toast('No se pudo leer el Excel conectado: ' + motivo(e)); });
 })();

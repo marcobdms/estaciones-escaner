@@ -408,6 +408,8 @@ import { PASOS } from './secuencia-pasos.js';
     // Enter NO avanza a propósito: un escáner con auto-enter podría saltarse un paso
     if (e.key === ' ' || e.key === 'ArrowRight') { e.preventDefault(); next(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); zoom(1); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); zoom(-1); }
     else if (e.key === '+' || e.key === '=') zoom(1);
     else if (e.key === '-') zoom(-1);
     else if (e.key === 'r' || e.key === 'R') { pos = 0; showStep(); }
