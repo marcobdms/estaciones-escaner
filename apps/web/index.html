@@ -14,14 +14,31 @@
   <div class="toolbar">
     <h1>Estaciones</h1>
     <select class="floor-sel" id="floorSel" aria-label="Planta"></select>
+    <select class="side-sel" id="mapSideSel" aria-label="Lado de la planta">
+      <option value="all">Toda la planta</option>
+      <option value="B">Lado B (oeste)</option>
+      <option value="A">Lado A (este)</option>
+    </select>
     <div class="chips" id="viewChips" role="group" aria-label="Vista"></div>
+    <div class="menu">
+      <button class="chip" id="btnTools" aria-expanded="false" aria-controls="toolsMenu">Otras herramientas ▾</button>
+      <div class="menu-list hidden" id="toolsMenu">
+        <button class="menu-item" data-view="global">Estado global</button>
+        <button class="menu-item" data-view="codigos">Códigos de base</button>
+        <button class="menu-item" id="btnEditor">Editor</button>
+      </div>
+    </div>
     <span class="spacer"></span>
     <span class="count" id="count"></span>
-    <button class="chip" id="btnSearch" title="Buscar estación (Ctrl+K)" aria-expanded="false" aria-controls="searchPop">⌕ Buscar</button>
-    <button class="chip" id="btnExcel" aria-live="polite">Excel…</button>
-    <button class="chip" id="btnImport" title="Excel de estaciones (todas las pestañas) o CSV de la pestaña de esta planta">⤒ Importar</button>
-    <button class="chip" id="btnEditor">✎ Editor</button>
-    <button class="chip" id="btnSalir" title="Cerrar la sesión y borrar los datos de este navegador">Salir</button>
+    <button class="chip" id="btnSearch" title="Buscar y filtrar (Ctrl+K)" aria-expanded="false" aria-controls="searchPop">⌕ Buscar</button>
+    <div class="menu right">
+      <button class="chip gear" id="btnGear" title="Opciones" aria-label="Opciones" aria-expanded="false" aria-controls="gearMenu">⚙︎</button>
+      <div class="menu-list hidden" id="gearMenu">
+        <button class="menu-item" id="btnExcel" aria-live="polite">Excel…</button>
+        <button class="menu-item" id="btnImport" title="Excel de estaciones (todas las pestañas) o CSV de la pestaña de esta planta">Importar Excel o CSV…</button>
+        <button class="menu-item" id="btnSalir" title="Cerrar la sesión y borrar los datos de este navegador">Salir</button>
+      </div>
+    </div>
   </div>
 
   <div class="work" id="workView">
@@ -94,20 +111,6 @@
 
     <!-- Mapa e historial de la planta -->
     <section class="work-main" id="workMain" aria-label="Mapa de la planta">
-      <div class="map-bar">
-        <div class="chips" id="mapFilterChips" role="group" aria-label="Estado"></div>
-        <span class="spacer"></span>
-        <div class="chips" id="mapSideChips" role="group" aria-label="Lado"></div>
-        <button class="chip" id="btnFilters" aria-expanded="false" aria-controls="mapFilters">Fechas</button>
-      </div>
-      <div class="map-filters hidden" id="mapFilters">
-        <div class="map-filter-row">
-          <span class="label">Fecha de revisión</span>
-          <div class="chips" id="mapDateChips" role="group" aria-label="Fecha de revisión"></div>
-          <label class="date-in">Desde <input type="date" id="dateFrom"></label>
-          <label class="date-in">Hasta <input type="date" id="dateTo"></label>
-        </div>
-      </div>
       <div class="map" id="map"></div>
       <div class="map-lists" id="mapLists"></div>
       <details class="map-sec">
@@ -138,6 +141,16 @@
 <div class="search-pop hidden" id="searchPop" role="dialog" aria-label="Buscar estación">
   <input class="text" id="searchInput" autocomplete="off" spellcheck="false" placeholder="B-3217, b3217, 3217, psafe3…" aria-label="Estación">
   <div class="search-res" id="searchRes"></div>
+  <div class="search-filters">
+    <span class="label">Filtrar el mapa</span>
+    <label class="filter-row">Fecha <select class="text" id="mapDateSel"></select></label>
+    <div class="filter-row">
+      <label class="date-in">Desde <input type="date" id="dateFrom"></label>
+      <label class="date-in">Hasta <input type="date" id="dateTo"></label>
+    </div>
+    <label class="filter-row">Estado <select class="text" id="mapStatusSel"></select></label>
+    <button class="chip hidden" id="btnNoFilters" type="button">Quitar filtros</button>
+  </div>
 </div>
 
 <dialog id="entrarDlg">

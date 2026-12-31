@@ -344,7 +344,7 @@ import * as servidor from './servidor.js';
     m.textContent = status ? status.text + (status.cls === 'ok' ? (form.acc.serial ? '. Compruébalo con la etiqueta del escáner' : '') : '. Explica qué pasa en Comentarios') : '';
 
     $('btnSave').textContent = editingId ? 'Guardar cambios' : 'Guardar y siguiente';
-    var note = !state.sheets[state.floor] ? 'Sin Excel para ' + state.floor + ': no hay sugerencias. Pulsa «Importar».'
+    var note = !state.sheets[state.floor] ? 'Sin Excel para ' + state.floor + ': no hay sugerencias. Impórtalo desde la tuerca ⚙︎.'
       : unknown ? 'No está en el mapa de ' + state.floor + '. Revisa lado y número; si es nueva, se guarda igual.' : '';
     $('stationNote').textContent = note;
     $('stationNote').classList.toggle('hidden', !note);
@@ -525,12 +525,16 @@ import * as servidor from './servidor.js';
     var done = list.filter(function (e) { return String(stationState(e).fecha).slice(-4) === year; }).length;
     $('count').textContent = done + ' de ' + list.length + ' revisadas este año';
     var v = $('viewChips'); v.innerHTML = '';
-    Object.keys(VIEWS).forEach(function (k) {
+    ['trabajo', 'secuencia'].forEach(function (k) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'chip' + (k === state.view ? ' is-active' : ''); b.textContent = VIEWS[k];
       b.addEventListener('click', function () { state.view = k; save(); renderAll(); });
       v.appendChild(b);
     });
+    each($('toolsMenu').querySelectorAll('[data-view]'), function (el) { el.classList.toggle('is-active', el.dataset.view === state.view); });
+    $('btnTools').classList.toggle('is-active', state.view === 'global' || state.view === 'codigos');
+    $('mapSideSel').value = state.mapSide;
+    $('mapSideSel').classList.toggle('hidden', state.view !== 'trabajo');
     $('workView').classList.toggle('hidden', state.view !== 'trabajo');
     $('globalView').classList.toggle('hidden', state.view !== 'global');
     $('seqView').classList.toggle('hidden', state.view !== 'secuencia');
@@ -599,52 +603,52 @@ import * as servidor from './servidor.js';
     return true;
   }
 
-  function mapStatus(it) { return it.status + '-st'; }
   function mapMatch(it) {
     return (state.mapFilter === 'all' || it.status === state.mapFilter) &&
       dateMatch(it, state.mapDate, isoDate(state.mapFrom), isoDate(state.mapTo));
   }
   var mapItems = [];
-  function renderMapBar() {
-    var sides = { all: 'Toda la planta', B: 'Lado B (oeste)', A: 'Lado A (este)' };
-    var group = function (el, labels, current, onPick) {
-      el.innerHTML = '';
-      Object.keys(labels).forEach(function (k) {
-        var b = document.createElement('button');
-        b.type = 'button'; b.className = 'chip' + (k === current ? ' is-active' : ''); b.innerHTML = labels[k];
-        b.addEventListener('click', function () { onPick(k); });
-        el.appendChild(b);
-      });
+  // Filtros del mapa: viven dentro de «Buscar». Los números cuentan las estaciones de la planta actual
+  function renderFilters() {
+    var items = stations(state.floor).map(stationState);
+    var n = function (fn) { return items.filter(fn).length; };
+    var options = function (el, labels, current) {
+      el.innerHTML = Object.keys(labels).map(function (k) { return '<option value="' + k + '">' + labels[k] + '</option>'; }).join('');
+      el.value = current;
     };
-    group($('mapSideChips'), sides, state.mapSide, function (k) { state.mapSide = k; save(); renderMap(); });
-    var n = function (fn) { return mapItems.filter(fn).length; };
-    var filters = { all: 'Todas · ' + mapItems.length };
+    // Las fechas cuentan con el rango Desde/Hasta ya aplicado
+    var from = isoDate(state.mapFrom), to = isoDate(state.mapTo), dates = {}, status = { all: 'Todas · ' + items.length };
+    Object.keys(DATE_FILTERS).forEach(function (k) { dates[k] = DATE_FILTERS[k] + ' · ' + n(function (i) { return dateMatch(i, k, from, to); }); });
     Object.keys(STATUS).forEach(function (k) {
       var c = n(function (i) { return i.status === k; });
-      if (k !== 'none' || c) filters[k] = '<i class="dot ' + k + '-st"></i>' + STATUS[k] + ' · ' + c;
+      if (k !== 'none' || c || state.mapFilter === k) status[k] = STATUS[k] + ' · ' + c;
     });
-    group($('mapFilterChips'), filters, state.mapFilter, function (k) { state.mapFilter = k; save(); renderMap(); });
-    // Fecha de revisión: los números cuentan cuántas estaciones cumplen esa fecha (con el rango Desde/Hasta aplicado)
-    var from = isoDate(state.mapFrom), to = isoDate(state.mapTo), dates = {};
-    Object.keys(DATE_FILTERS).forEach(function (k) { dates[k] = DATE_FILTERS[k] + ' · ' + n(function (i) { return dateMatch(i, k, from, to); }); });
-    group($('mapDateChips'), dates, state.mapDate, function (k) { state.mapDate = k; renderMap(); });
+    options($('mapDateSel'), dates, state.mapDate);
+    options($('mapStatusSel'), status, state.mapFilter);
     if ($('dateFrom').value !== state.mapFrom) $('dateFrom').value = state.mapFrom;
     if ($('dateTo').value !== state.mapTo) $('dateTo').value = state.mapTo;
+    // Con un filtro puesto se ve en el botón, para saber por qué hay estaciones atenuadas
     var on = [];
+    if (state.mapFilter !== 'all') on.push(STATUS[state.mapFilter]);
     if (state.mapDate !== 'any') on.push(DATE_FILTERS[state.mapDate]);
     var dmy = function (s) { return s ? s.split('-').reverse().join('/') : '…'; };
     if (state.mapFrom || state.mapTo) on.push(dmy(state.mapFrom) + ' → ' + dmy(state.mapTo));
-    var b = $('btnFilters');
-    b.textContent = (filtersOpen ? '▴ ' : '▾ ') + 'Fechas' + (on.length ? ' · ' + on.join(' · ') : '');
-    b.classList.toggle('is-active', on.length > 0);
-    b.setAttribute('aria-expanded', filtersOpen);
-    $('mapFilters').classList.toggle('hidden', !filtersOpen);
+    $('btnSearch').textContent = '⌕ Buscar' + (on.length ? ' · ' + on.join(' · ') : '');
+    $('btnSearch').classList.toggle('is-active', on.length > 0);
+    $('btnNoFilters').classList.toggle('hidden', !on.length);
   }
-  var filtersOpen = false;
-  $('btnFilters').addEventListener('click', function () { filtersOpen = !filtersOpen; renderMap(); });
-  ['dateFrom', 'dateTo'].forEach(function (id) {
-    $(id).addEventListener('change', function (e) { state[id === 'dateFrom' ? 'mapFrom' : 'mapTo'] = e.target.value; renderMap(); });
-  });
+  function filtrar(cambios) {
+    Object.assign(state, cambios);
+    var otraVista = state.view !== 'trabajo';
+    state.view = 'trabajo'; save();
+    if (otraVista) renderAll(); else renderMap();
+  }
+  $('mapDateSel').addEventListener('change', function (e) { filtrar({ mapDate: e.target.value }); });
+  $('mapStatusSel').addEventListener('change', function (e) { filtrar({ mapFilter: e.target.value }); });
+  $('dateFrom').addEventListener('change', function (e) { filtrar({ mapFrom: e.target.value }); });
+  $('dateTo').addEventListener('change', function (e) { filtrar({ mapTo: e.target.value }); });
+  $('btnNoFilters').addEventListener('click', function () { filtrar({ mapFilter: 'all', mapDate: 'any', mapFrom: '', mapTo: '' }); });
+  $('mapSideSel').addEventListener('change', function (e) { state.mapSide = e.target.value; save(); renderMap(); });
   function markSelected() {
     var st = stationKey(currentName());
     each(document.querySelectorAll('#map [data-k], #mapLists [data-k]'), function (el) {
@@ -661,9 +665,9 @@ import * as servidor from './servidor.js';
       it.k = k; it.p = parseStation(it.estacion);
       if (it.p) (groups[it.p.seg + it.p.side] = groups[it.p.seg + it.p.side] || []).push(it); else others.push(it);
     });
-    renderMapBar();
+    renderFilters();
     var hasPlan = Object.keys(groups).length > 0;
-    $('mapSideChips').classList.toggle('hidden', !hasPlan);
+    $('mapSideSel').classList.toggle('hidden', !hasPlan);
     el.style.height = '';
 
     var byStation = function (a, b) { return a.zona.localeCompare(b.zona) || a.estacion.localeCompare(b.estacion, undefined, { numeric: true }); };
@@ -697,7 +701,7 @@ import * as servidor from './servidor.js';
     return out;
   }
   function miniBtn(it, text) {
-    return '<button type="button" class="mini ' + mapStatus(it) + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k + '">' + esc(text) + '</button>';
+    return '<button type="button" class="mini' + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k + '">' + esc(text) + '</button>';
   }
   // Floor 1: «ws…» (wsAFE2_GW…) = oeste (Llobregat); Problem Solve (PS…, zona PS…) = centro
   function regionOf(it) {
@@ -747,7 +751,7 @@ import * as servidor from './servidor.js';
     var L = PAD + bw / 2, R = W - PAD - bw / 2, yT = PAD + bh / 2, yB = H - PAD - bh / 2, html = '';
 
     function box(it, x, y) {
-      html += '<button type="button" class="stn ' + mapStatus(it) + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k +
+      html += '<button type="button" class="stn' + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k +
         '" style="left:' + x.toFixed(1) + 'px;top:' + y.toFixed(1) + 'px;width:' + bw + 'px;height:' + bh + 'px;font-size:' + fs + 'px">' + it.p.n + '</button>';
     }
     function row(list, a, b, y, dir) {
@@ -893,7 +897,7 @@ import * as servidor from './servidor.js';
     var p = $('searchPop');
     p.style.top = ($('btnSearch').getBoundingClientRect().bottom + 8) + 'px';
     p.classList.remove('hidden'); $('btnSearch').setAttribute('aria-expanded', 'true');
-    $('searchInput').value = ''; renderSearch(); $('searchInput').focus();
+    $('searchInput').value = ''; renderSearch(); renderFilters(); $('searchInput').focus();
   }
   function closeSearch() { $('searchPop').classList.add('hidden'); $('btnSearch').setAttribute('aria-expanded', 'false'); }
   function renderSearch() {
@@ -912,6 +916,7 @@ import * as servidor from './servidor.js';
     var p = parseStation(h.estacion);
     if (p && state.mapSide !== 'all' && state.mapSide !== p.side) state.mapSide = 'all';
     selectStation(h.entry);
+    renderFilters();
     var el = document.querySelector('#map .sel, #mapLists .sel');
     if (el) el.scrollIntoView({ block: 'nearest' });
   }
@@ -930,6 +935,30 @@ import * as servidor from './servidor.js';
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
     if ((e.ctrlKey && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing)) { e.preventDefault(); openSearch(); }
   });
+
+  // ---------- Menús («Otras herramientas» y la tuerca) ----------
+  var MENUS = { btnTools: 'toolsMenu', btnGear: 'gearMenu' };
+  function closeMenus(salvo) {
+    Object.keys(MENUS).forEach(function (b) {
+      if (b === salvo) return;
+      $(MENUS[b]).classList.add('hidden'); $(b).setAttribute('aria-expanded', 'false');
+    });
+  }
+  Object.keys(MENUS).forEach(function (b) {
+    $(b).addEventListener('click', function () {
+      closeMenus(b); closeSearch();
+      var abierto = !$(MENUS[b]).classList.toggle('hidden');
+      $(b).setAttribute('aria-expanded', String(abierto));
+    });
+    $(MENUS[b]).addEventListener('click', function (e) {
+      var item = e.target.closest('.menu-item'); if (!item) return;
+      closeMenus();
+      if (item.dataset.view) { state.view = item.dataset.view; save(); renderAll(); }
+    });
+  });
+  document.addEventListener('mousedown', function (e) { if (!e.target.closest('.menu')) closeMenus(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeMenus(); closeSearch(); } });
+  window.addEventListener('blur', function () { closeMenus(); }); // clic dentro de un iframe
 
   // ---------- Importar hoja ----------
   $('btnImport').addEventListener('click', function () {
@@ -1072,6 +1101,10 @@ import * as servidor from './servidor.js';
     else { texto = '✓ Todo enviado'; titulo = 'Entregado al flujo. Si escribió en el Excel se ve en el historial de Power Automate'; }
     b.textContent = texto; b.title = titulo;
     b.classList.toggle('connected', !!(enLinea && flujo && flujo.activo && !flujo.pendientes));
+    // Lo que requiere atención se avisa en la tuerca, que es donde está metido
+    var aviso = !enLinea || !!(flujo && flujo.activo && flujo.pendientes);
+    $('btnGear').classList.toggle('warn', aviso);
+    $('btnGear').title = aviso ? 'Opciones · ' + texto : 'Opciones';
   }
   $('btnExcel').addEventListener('click', async function () {
     if (!enLinea || !flujo || !flujo.activo) { await sincronizar(); toast($('btnExcel').title || 'Sincronizado'); return; }

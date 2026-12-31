@@ -61,17 +61,17 @@ La dirección es la única protección del flujo: no compartirla ni subirla al r
 
 ## Uso
 
-1. **Importar** el Excel de estaciones (`.xlsx`, todas las pestañas). El mapa ya está fijo; el Excel pone los datos.
+1. **⚙ → Importar** el Excel de estaciones (`.xlsx`, todas las pestañas). El mapa ya está fijo; el Excel pone los datos.
 2. Elige la **planta** arriba y tu login.
 3. Escribe la estación o pulsa en el mapa. Lo último que se sabe de ella aparece en gris: **Tab** lo acepta y pasa
    al campo siguiente. Si escribes encima, manda lo que escribes.
 4. **▶ Configurar escáner** muestra los códigos uno a uno. Espacio avanza y, tras el último, vuelve a la ficha.
 5. **Guardar**. Cada revisión se añade al historial de la estación.
 
-**Estado global** resume todas las plantas: con problemas (algún «No» o un serial que cambió), pendientes (sin revisión
+**Otras herramientas → Estado global** resume todas las plantas: con problemas (algún «No» o un serial que cambió), pendientes (sin revisión
 este año) y correctas.
 
-El historial y la hoja importada se guardan en el servidor. **Editor → Copia de seguridad** lo descarga todo y
+El historial y la hoja importada se guardan en el servidor. **Otras herramientas → Editor → Copia de seguridad** lo descarga todo y
 **Restaurar copia** añade lo que falte.
 
 ## Cambiar la secuencia
