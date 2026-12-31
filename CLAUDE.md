@@ -31,6 +31,8 @@ Monorepo que sustituye a `revision-estaciones` y `scanner-sequence`. Ver `README
 - «Códigos limpios»: `measureBars` mide el recorte y lo redibuja nítido si cuadra como Code 128; si no, enseña la imagen.
   El Aztec inicial tiene su versión redibujada en `LIMPIOS` (`01-qr-inicial.svg`): es un símbolo de programación del
   lector, así que no regenerarlo desde el texto; si cambia la foto, hay que volver a muestrear su rejilla.
+  Igual con los de borrado (`12-` y `13-`, Aztec 53×53 reconstruidos desde las tarjetas): llevan la marca de
+  «inicialización de lector», que un generador normal de Aztec no pone y sin la cual el escáner no los ejecuta.
 - El reproductor (`#player`) es **blanco a propósito**: los códigos tienen que poder escanearse. Enter no avanza, porque un
   escáner con auto-enter se saltaría pasos.
 - `codigos-base.html` + `src/codigos-base.js`: genera los códigos de base (`BT_ADR`+MAC+`.`, Code 128 con FNC3 al final)
