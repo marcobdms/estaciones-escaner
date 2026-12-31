@@ -9,7 +9,9 @@ export const LIMPIOS = {
 };
 
 export const PASOS = [
-  { name: 'QR inicial (autoenter + idioma)', cmd: '', kind: 'normal', img: '01-qr-inicial.png' },
+  { name: 'Borrado nueva', cmd: '', kind: 'normal', img: '12-borrado-nueva.png' },
+  { name: 'Borrado 1911', cmd: '', kind: 'normal', img: '13-borrado-1911.png' },
+  { name: 'QR inicial · Lead/Pack Non Sort / Prob. Solve', cmd: '', kind: 'normal', img: '01-qr-inicial.png' },
   { name: 'Código de la base', cmd: '', kind: 'normal', img: '02-base.png', fisico: true },
   { name: 'Duración de la alarma', cmd: 'BT_ORD.', kind: 'alarm', img: '03-alarma-duracion.png' },
   { name: 'Número 2', cmd: 'K2K', kind: 'alarm', img: '04-numero-2.png' },

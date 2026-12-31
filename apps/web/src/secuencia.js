@@ -360,6 +360,7 @@ import { PASOS, LIMPIOS } from './secuencia-pasos.js';
     $('pName').textContent = it.name + (it.cmd ? '  ·  ' + it.cmd : '');
     var st = $('pStage'); st.innerHTML = '';
     $('pAviso').hidden = !it.fisico;
+    var cap = $('pCaption'); cap.textContent = it.name; cap.hidden = !state.clean;
     if (it.img && state.clean && it.bars) {
       var dpr0 = window.devicePixelRatio || 1, T0 = 20; it.bars.forEach(function (m) { T0 += m; });
       var pad0 = 2 * Math.min(window.innerWidth, window.innerHeight) * 0.06;

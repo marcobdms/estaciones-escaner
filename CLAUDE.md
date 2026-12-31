@@ -33,6 +33,10 @@ Monorepo que sustituye a `revision-estaciones` y `scanner-sequence`. Ver `README
   lector, así que no regenerarlo desde el texto; si cambia la foto, hay que volver a muestrear su rejilla.
 - El reproductor (`#player`) es **blanco a propósito**: los códigos tienen que poder escanearse. Enter no avanza, porque un
   escáner con auto-enter se saltaría pasos.
+- `codigos-base.html` + `src/codigos-base.js`: genera los códigos de base (`BT_ADR`+MAC+`.`, Code 128 con FNC3 al final)
+  para imprimir los adhesivos de las bases nuevas. Va en un iframe propio, igual que la secuencia. No tocar `barras()`
+  ni la tabla `P`: sin FNC3 el 1911i no lo toma como código de programación. Las etiquetas (`.etq`) son siempre blanco
+  y negro, en pantalla y al imprimir (68,8 mm de ancho), aunque el resto de la página esté en el tema oscuro.
 
 ## Back (`apps/api`) y flujo
 

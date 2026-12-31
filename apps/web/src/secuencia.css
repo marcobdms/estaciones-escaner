@@ -108,7 +108,8 @@ main { padding: 24px 0 80px; }
 #player.open { display: flex; }
 #player .step { font-size: 14px; font-weight: 600; color: var(--c-muted); letter-spacing: .06em; text-transform: uppercase; padding-bottom: 6px; }
 #player .pname { font-size: 18px; font-weight: 600; padding-bottom: 14px; text-align: center; }
-#player .stage { flex: 1; width: 100%; display: grid; place-items: center; overflow: hidden; padding: 0 3vw; }
+#player .stage { flex: 1; width: 100%; display: grid; place-items: center; overflow: hidden; padding: 0 3vw; min-height: 0; }
+#player .code-caption { flex: none; min-height: 34px; padding: 8px 16px 4px; font-size: clamp(18px, 2.6vw, 28px); font-weight: 700; line-height: 1.2; text-align: center; color: #222; }
 /* Escalado entero y sin suavizado: cada barra crece lo mismo y los bordes quedan nítidos */
 #player .stage img { display: block; background: #fff; image-rendering: pixelated; image-rendering: crisp-edges; }
 #player .stage .quiet { background: #fff; padding: 6vmin; }

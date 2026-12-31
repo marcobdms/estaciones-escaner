@@ -9,7 +9,7 @@ import * as servidor from './servidor.js';
 
   var KEY = 'station-review-v1';
   var FLOORS = Object.keys(CATALOG); // el mapa es fijo: las plantas salen de él
-  var VIEWS = { trabajo: 'Revisar', global: 'Estado global', secuencia: '▶ Secuencia' };
+  var VIEWS = { trabajo: 'Revisar', global: 'Estado global', secuencia: '▶ Secuencia', codigos: 'Códigos de base' };
   var STATUS = { bad: 'Con problemas', pend: 'Pendientes', ok: 'Correctas', none: 'Sin datos' };
 
   function defaults() {
@@ -535,6 +535,7 @@ import * as servidor from './servidor.js';
     $('workView').classList.toggle('hidden', state.view !== 'trabajo');
     $('globalView').classList.toggle('hidden', state.view !== 'global');
     $('seqView').classList.toggle('hidden', state.view !== 'secuencia');
+    $('codesView').classList.toggle('hidden', state.view !== 'codigos');
     $('tip').classList.add('hidden');
     renderEstado();
   }
@@ -543,6 +544,7 @@ import * as servidor from './servidor.js';
     if (state.view === 'trabajo') renderMap();
     if (state.view === 'global') renderGlobal();
     if (state.view === 'secuencia') showSequence();
+    if (state.view === 'codigos') showCodigos();
   }
   function setFloor(f) {
     if (f === state.floor) return;
@@ -555,6 +557,12 @@ import * as servidor from './servidor.js';
   // Va en secuencia.html dentro de un iframe del mismo origen: aquí solo se ajusta su alto y se le pide reproducir.
   function showSequence() {
     var fr = $('seqFrame');
+    var top = fr.getBoundingClientRect().top + window.scrollY;
+    fr.style.height = Math.max(480, window.innerHeight - top) + 'px';
+  }
+  // Códigos de base: misma idea, página propia (codigos-base.html) dentro de un iframe
+  function showCodigos() {
+    var fr = $('codesFrame');
     var top = fr.getBoundingClientRect().top + window.scrollY;
     fr.style.height = Math.max(480, window.innerHeight - top) + 'px';
   }
@@ -814,7 +822,7 @@ import * as servidor from './servidor.js';
   var resizeT;
   window.addEventListener('resize', function () {
     clearTimeout(resizeT);
-    resizeT = setTimeout(function () { if (state.view === 'trabajo') renderMap(); if (state.view === 'secuencia') showSequence(); }, 120);
+    resizeT = setTimeout(function () { if (state.view === 'trabajo') renderMap(); if (state.view === 'secuencia') showSequence(); if (state.view === 'codigos') showCodigos(); }, 120);
   });
   document.addEventListener('scroll', function () { $('tip').classList.add('hidden'); }, { passive: true, capture: true });
 

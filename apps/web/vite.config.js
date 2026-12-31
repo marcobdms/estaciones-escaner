@@ -10,6 +10,6 @@ export default defineConfig({
     proxy: { '/api': 'http://127.0.0.1:3001' }
   },
   build: {
-    rollupOptions: { input: { app: page('index.html'), secuencia: page('secuencia.html') } }
+    rollupOptions: { input: { app: page('index.html'), secuencia: page('secuencia.html'), codigosBase: page('codigos-base.html') } }
   }
 });
