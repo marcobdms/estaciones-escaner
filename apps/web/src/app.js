@@ -603,6 +603,7 @@ import * as servidor from './servidor.js';
     return true;
   }
 
+  function mapStatus(it) { return it.status + '-st'; }
   function mapMatch(it) {
     return (state.mapFilter === 'all' || it.status === state.mapFilter) &&
       dateMatch(it, state.mapDate, isoDate(state.mapFrom), isoDate(state.mapTo));
@@ -701,7 +702,7 @@ import * as servidor from './servidor.js';
     return out;
   }
   function miniBtn(it, text) {
-    return '<button type="button" class="mini' + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k + '">' + esc(text) + '</button>';
+    return '<button type="button" class="mini ' + mapStatus(it) + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k + '">' + esc(text) + '</button>';
   }
   // Floor 1: «ws…» (wsAFE2_GW…) = oeste (Llobregat); Problem Solve (PS…, zona PS…) = centro
   function regionOf(it) {
@@ -751,7 +752,7 @@ import * as servidor from './servidor.js';
     var L = PAD + bw / 2, R = W - PAD - bw / 2, yT = PAD + bh / 2, yB = H - PAD - bh / 2, html = '';
 
     function box(it, x, y) {
-      html += '<button type="button" class="stn' + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k +
+      html += '<button type="button" class="stn ' + mapStatus(it) + (mapMatch(it) ? '' : ' dim') + '" data-k="' + it.k +
         '" style="left:' + x.toFixed(1) + 'px;top:' + y.toFixed(1) + 'px;width:' + bw + 'px;height:' + bh + 'px;font-size:' + fs + 'px">' + it.p.n + '</button>';
     }
     function row(list, a, b, y, dir) {
