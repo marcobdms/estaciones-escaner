@@ -10,7 +10,9 @@ Monorepo que sustituye a `revision-estaciones` y `scanner-sequence`. Ver `README
   desde el servidor (flujo de Power Automate). Nada de inicios de sesión por persona, extensiones ni userscripts, y
   nunca copiar o guardar cookies de la empresa.
 - Barra superior con pocos botones (petición del usuario): lo nuevo va en «Otras herramientas» o en la tuerca, los filtros
-  del mapa dentro de «Buscar», y las estaciones del mapa en un solo color (sin colorear por estado).
+  del mapa dentro de «Buscar». Las estaciones del mapa van coloreadas por estado.
+- La ficha de la izquierda es permanente: cada vista (mapa, estado global, secuencia, códigos de base) se abre en el panel
+  derecho (`#workSide`), y la secuencia se reproduce ahí dentro, sin pantalla completa.
 - Interfaz, comentarios y textos en español. Código del front en JS sin framework, dentro de una IIFE.
 
 ## Front (`apps/web`)

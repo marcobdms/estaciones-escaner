@@ -109,32 +109,35 @@
       <p class="date-line">Fecha de revisión <span id="today"></span></p>
     </section>
 
-    <!-- Mapa e historial de la planta -->
-    <section class="work-main" id="workMain" aria-label="Mapa de la planta">
-      <div class="map" id="map"></div>
-      <div class="map-lists" id="mapLists"></div>
-      <details class="map-sec">
-        <summary id="listTitle">Revisiones guardadas</summary>
-        <p class="sub">Clic en una fila para corregirla. El historial es común para todos.</p>
-        <div class="table-wrap"><table id="list"></table></div>
-      </details>
-    </section>
+    <!-- Panel derecho: aquí cambia la vista; la ficha se queda siempre -->
+    <div class="work-side" id="workSide">
+      <!-- Mapa e historial de la planta -->
+      <section class="work-main" id="workMain" aria-label="Mapa de la planta">
+        <div class="map" id="map"></div>
+        <div class="map-lists" id="mapLists"></div>
+        <details class="map-sec">
+          <summary id="listTitle">Revisiones guardadas</summary>
+          <p class="sub">Clic en una fila para corregirla. El historial es común para todos.</p>
+          <div class="table-wrap"><table id="list"></table></div>
+        </details>
+      </section>
+
+      <!-- Estado de todas las plantas -->
+      <section class="global hidden" id="globalView" aria-label="Estado global">
+        <div id="globalBody"></div>
+      </section>
+
+      <!-- Secuencia de escáneres: página propia (secuencia.html) para no mezclar estilos -->
+      <section class="seq-wrap hidden" id="seqView" aria-label="Secuencia de escáneres">
+        <iframe id="seqFrame" src="/secuencia.html" title="Secuencia de escáneres" allow="fullscreen; clipboard-read; clipboard-write"></iframe>
+      </section>
+
+      <!-- Códigos de base: página propia (codigos-base.html) para no mezclar estilos -->
+      <section class="seq-wrap hidden" id="codesView" aria-label="Códigos de base">
+        <iframe id="codesFrame" src="/codigos-base.html" title="Códigos de base"></iframe>
+      </section>
+    </div>
   </div>
-
-  <!-- Estado de todas las plantas -->
-  <section class="global hidden" id="globalView" aria-label="Estado global">
-    <div id="globalBody"></div>
-  </section>
-
-  <!-- Secuencia de escáneres: página propia (secuencia.html) para no mezclar estilos -->
-  <section class="seq-wrap hidden" id="seqView" aria-label="Secuencia de escáneres">
-    <iframe id="seqFrame" src="/secuencia.html" title="Secuencia de escáneres" allow="fullscreen; clipboard-read; clipboard-write"></iframe>
-  </section>
-
-  <!-- Códigos de base: página propia (codigos-base.html) para no mezclar estilos -->
-  <section class="seq-wrap hidden" id="codesView" aria-label="Códigos de base">
-    <iframe id="codesFrame" src="/codigos-base.html" title="Códigos de base"></iframe>
-  </section>
 </main>
 
 <div class="tip hidden" id="tip"></div>

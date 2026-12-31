@@ -319,7 +319,7 @@ import { PASOS, LIMPIOS } from './secuencia-pasos.js';
     seq = playable();
     if (!seq.length) { toast('No hay pasos que reproducir'); return; }
     pos = 0; $('player').classList.add('open'); showStep();
-    try { if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {}); } catch (e) {}
+    try { if (window.self === window.top && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {}); } catch (e) {}
   }
   function closePlayer(completa) {
     $('player').classList.remove('open');

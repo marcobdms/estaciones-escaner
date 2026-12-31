@@ -528,14 +528,14 @@ import * as servidor from './servidor.js';
     ['trabajo', 'secuencia'].forEach(function (k) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'chip' + (k === state.view ? ' is-active' : ''); b.textContent = VIEWS[k];
-      b.addEventListener('click', function () { state.view = k; save(); renderAll(); });
+      b.addEventListener('click', function () { state.view = k; save(); renderAll(); irAlPanel(); });
       v.appendChild(b);
     });
     each($('toolsMenu').querySelectorAll('[data-view]'), function (el) { el.classList.toggle('is-active', el.dataset.view === state.view); });
     $('btnTools').classList.toggle('is-active', state.view === 'global' || state.view === 'codigos');
     $('mapSideSel').value = state.mapSide;
     $('mapSideSel').classList.toggle('hidden', state.view !== 'trabajo');
-    $('workView').classList.toggle('hidden', state.view !== 'trabajo');
+    $('workMain').classList.toggle('hidden', state.view !== 'trabajo');
     $('globalView').classList.toggle('hidden', state.view !== 'global');
     $('seqView').classList.toggle('hidden', state.view !== 'secuencia');
     $('codesView').classList.toggle('hidden', state.view !== 'codigos');
@@ -546,8 +546,6 @@ import * as servidor from './servidor.js';
     renderTop(); renderForm(); renderList();
     if (state.view === 'trabajo') renderMap();
     if (state.view === 'global') renderGlobal();
-    if (state.view === 'secuencia') showSequence();
-    if (state.view === 'codigos') showCodigos();
   }
   function setFloor(f) {
     if (f === state.floor) return;
@@ -557,23 +555,14 @@ import * as servidor from './servidor.js';
   $('floorSel').addEventListener('change', function (e) { setFloor(e.target.value); renderAll(); });
 
   // ---------- Secuencia de escáneres ----------
-  // Va en secuencia.html dentro de un iframe del mismo origen: aquí solo se ajusta su alto y se le pide reproducir.
-  function showSequence() {
-    var fr = $('seqFrame');
-    var top = fr.getBoundingClientRect().top + window.scrollY;
-    fr.style.height = Math.max(480, window.innerHeight - top) + 'px';
-  }
-  // Códigos de base: misma idea, página propia (codigos-base.html) dentro de un iframe
-  function showCodigos() {
-    var fr = $('codesFrame');
-    var top = fr.getBoundingClientRect().top + window.scrollY;
-    fr.style.height = Math.max(480, window.innerHeight - top) + 'px';
-  }
+  // Va en secuencia.html dentro de un iframe del mismo origen: se reproduce dentro del panel derecho.
+  // En pantallas estrechas el panel queda debajo de la ficha: hay que bajar hasta él
+  function irAlPanel() { if (window.innerWidth <= 900) $('workSide').scrollIntoView(); }
   // Desde la ficha: reproduce la secuencia para la estación en curso y al terminar vuelve a la ficha
   $('btnConfigurar').addEventListener('click', function () {
     var seq = $('seqFrame').contentWindow.Secuencia;
     if (!seq) { toast('La secuencia todavía se está cargando'); return; }
-    state.view = 'secuencia'; save(); renderAll();
+    state.view = 'secuencia'; save(); renderAll(); irAlPanel();
     $('seqFrame').contentWindow.focus();
     seq.reproducir(currentName(), function (completa) {
       state.view = 'trabajo'; save(); renderAll(); window.focus();
@@ -826,7 +815,7 @@ import * as servidor from './servidor.js';
   var resizeT;
   window.addEventListener('resize', function () {
     clearTimeout(resizeT);
-    resizeT = setTimeout(function () { if (state.view === 'trabajo') renderMap(); if (state.view === 'secuencia') showSequence(); if (state.view === 'codigos') showCodigos(); }, 120);
+    resizeT = setTimeout(function () { if (state.view === 'trabajo') renderMap(); }, 120);
   });
   document.addEventListener('scroll', function () { $('tip').classList.add('hidden'); }, { passive: true, capture: true });
 
@@ -954,7 +943,7 @@ import * as servidor from './servidor.js';
     $(MENUS[b]).addEventListener('click', function (e) {
       var item = e.target.closest('.menu-item'); if (!item) return;
       closeMenus();
-      if (item.dataset.view) { state.view = item.dataset.view; save(); renderAll(); }
+      if (item.dataset.view) { state.view = item.dataset.view; save(); renderAll(); irAlPanel(); }
     });
   });
   document.addEventListener('mousedown', function (e) { if (!e.target.closest('.menu')) closeMenus(); });
