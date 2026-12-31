@@ -1,4 +1,4 @@
-import { PASOS } from './secuencia-pasos.js';
+import { PASOS, LIMPIOS } from './secuencia-pasos.js';
 
 (function () {
   'use strict';
@@ -81,6 +81,9 @@ import { PASOS } from './secuencia-pasos.js';
     });
   }
 
+  // La imagen que se enseña: la redibujada si hay y están activados los códigos limpios
+  function fuente(it) { return (state.clean && LIMPIOS[it.img]) || it.img; }
+
   // ---------- Render ----------
   function render() {
     var grid = $('grid');
@@ -98,7 +101,7 @@ import { PASOS } from './secuencia-pasos.js';
       media.className = 'media';
       media.tabIndex = 0;
       media.innerHTML = it.img
-        ? '<img alt="" src="' + it.img + '">'
+        ? '<img alt="" src="' + fuente(it) + '">'
         : '<div class="empty"><b>Sin imagen</b>Clic aquí y pega (Ctrl+V)<br>o arrastra un archivo</div>';
 
       var tag = document.createElement('span'); tag.className = 'tag' + (skipped ? ' skip' : '');
@@ -118,7 +121,7 @@ import { PASOS } from './secuencia-pasos.js';
       }));
 
       media.appendChild(tag); media.appendChild(handle); media.appendChild(actions);
-      if (it.bars) { var cp = document.createElement('span'); cp.className = 'clean-pill'; cp.textContent = '✓ limpio'; cp.title = 'Se puede redibujar nítido'; media.appendChild(cp); }
+      if (it.bars || LIMPIOS[it.img]) { var cp = document.createElement('span'); cp.className = 'clean-pill'; cp.textContent = '✓ limpio'; cp.title = 'Se puede redibujar nítido'; media.appendChild(cp); }
 
       var info = document.createElement('div'); info.className = 'info';
       var row = document.createElement('div'); row.className = 'row';
@@ -342,7 +345,7 @@ import { PASOS } from './secuencia-pasos.js';
       var box = document.createElement('div'); box.className = 'quiet';
       var im = document.createElement('img'); im.alt = it.name;
       im.onload = function () { fit(im, st); };
-      im.src = it.img; box.appendChild(im); st.appendChild(box);
+      im.src = fuente(it); box.appendChild(im); st.appendChild(box);
     } else {
       var d = document.createElement('div'); d.className = 'noimg'; d.textContent = 'Este paso no tiene imagen'; st.appendChild(d);
     }
@@ -383,6 +386,8 @@ import { PASOS } from './secuencia-pasos.js';
     // Enter NO avanza a propósito: un escáner con auto-enter podría saltarse un paso
     if (e.key === ' ' || e.key === 'ArrowRight') { e.preventDefault(); next(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); zoom(1); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); zoom(-1); }
     else if (e.key === '+' || e.key === '=') zoom(1);
     else if (e.key === '-') zoom(-1);
     else if (e.key === 'r' || e.key === 'R') { pos = 0; showStep(); }

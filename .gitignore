@@ -9,4 +9,5 @@ dist/
 !ejemplo-hoja.csv
 *.xlsx
 datos.js
+apps/api/data/
 revision-estaciones-copia-*.json

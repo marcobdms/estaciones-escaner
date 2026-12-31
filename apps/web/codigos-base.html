@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Códigos de base</title>
+<link rel="stylesheet" href="/src/codigos-base.css">
+</head>
+<body>
+
+<main>
+  <div class="head">
+    <h1>Códigos de base</h1>
+    <p>Honeywell 1911i</p>
+  </div>
+
+  <label class="editor">
+    <span class="label">Bases a imprimir</span>
+    <textarea id="lista" spellcheck="false" placeholder="Una base por línea: MAC, o «estación MAC»&#10;AFE1-01 0C23693EDA37"></textarea>
+    <p class="nota">En pantalla, ajusta el tamaño con − y +; si el escáner no lee, amplía. Al imprimir, usa escala 100 %, sin «ajustar a la página»: cada etiqueta mide 69 mm.</p>
+    <p id="aviso"></p>
+  </label>
+
+  <div class="toolbar">
+    <button class="icon-btn" id="menos" title="Reducir" aria-label="Reducir">−</button>
+    <span id="nivel" aria-live="polite"></span>
+    <button class="icon-btn" id="mas" title="Ampliar" aria-label="Ampliar">+</button>
+    <span class="spacer"></span>
+    <button class="chip primary" id="imp">⎙ Imprimir</button>
+  </div>
+
+  <div class="hoja" id="hoja"></div>
+</main>
+
+<script type="module" src="/src/codigos-base.js"></script>
+</body>
+</html>
