@@ -3,6 +3,8 @@
 //   tipo    normal | alarm (los de alarma se saltan con «Estación con Windows»)
 //   fisico  el código se lee de la base real; la imagen solo enseña dónde está
 export const PASOS = [
+  { name: 'Borrado nueva', cmd: '', kind: 'normal', img: '12-borrado-nueva.png' },
+  { name: 'Borrado 1991I', cmd: '', kind: 'normal', img: '13-borrado-1991i.png' },
   { name: 'QR inicial (autoenter + idioma)', cmd: '', kind: 'normal', img: '01-qr-inicial.png' },
   { name: 'Código de la base', cmd: '', kind: 'normal', img: '02-base.png', fisico: true },
   { name: 'Duración de la alarma', cmd: 'BT_ORD.', kind: 'alarm', img: '03-alarma-duracion.png' },
