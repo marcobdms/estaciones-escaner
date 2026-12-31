@@ -24,5 +24,6 @@ export const PASOS = [
   { name: 'Guardar', cmd: 'MNUSAV.', kind: 'alarm', img: '07-guardar.png' },
   { name: 'Bajo alcance', cmd: 'BT_TXP1.', kind: 'normal', img: '09-bajo-alcance.png' },
   { name: 'Base solo carga', cmd: 'BASLNK0.', kind: 'normal', img: '10-solo-carga.png' },
-  { name: 'Bloquear vínculo', cmd: 'BASCON0,DNG1.', kind: 'normal', img: '11-bloquear-vinculo.png' }
+  { name: 'Bloquear vínculo', cmd: 'BASCON0,DNG1.', kind: 'normal', img: '11-bloquear-vinculo.png' },
+  { name: 'Reescanear código de la base', cmd: '', kind: 'normal', img: '02-base.png', fisico: true }
 ];

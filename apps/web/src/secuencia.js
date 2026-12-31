@@ -227,6 +227,31 @@ import { PASOS, LIMPIOS } from './secuencia-pasos.js';
   });
   $('chipWin').addEventListener('click', function () { state.windows = !state.windows; save(); render(); });
 
+  $('btnReset').addEventListener('click', function () {
+    if (confirm('Volver a la secuencia oficial descarta los cambios hechos en este navegador. ¿Continuar?')) {
+      state = { items: template(), windows: false, clean: true, zoom: 0, savedAt: 0, custom: false }; selectedId = null; swapId = null; swapMode = false; save(); render(); analyzePending();
+    }
+  });
+  $('btnExport').addEventListener('click', function () {
+    save();
+    var blob = new Blob(['window.SEQUENCE_DATA = ' + JSON.stringify(state) + ';\n'], { type: 'text/javascript' });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'datos.js';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 500);
+  });
+  $('btnImport').addEventListener('click', function () { $('fileImport').click(); });
+  $('fileImport').addEventListener('change', function (e) {
+    var f = e.target.files[0]; if (!f) return;
+    var r = new FileReader();
+    r.onload = function () {
+      try {
+        var txt = String(r.result).trim().replace(/^window\.SEQUENCE_DATA\s*=\s*/, '').replace(/;\s*$/, '');
+        var s = JSON.parse(txt);
+        if (!s || !Array.isArray(s.items)) throw 0;
+        state = Object.assign(state, s); saveEdit(); render(); analyzePending(); toast('Copia importada');
+      } catch (x) { toast('Archivo no válido'); }
+    };
+    r.readAsText(f); e.target.value = '';
+  });
 
   // ---------- Limpieza de códigos de barras (Code 128) ----------
   // Mide el ancho de cada barra y espacio del recorte y lo traduce a módulos enteros.
