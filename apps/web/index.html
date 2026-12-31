@@ -17,8 +17,8 @@
   </div>
 
   <div class="toolbar">
+    <select class="text floor-select" id="floorSelect" aria-label="Planta"></select>
     <div class="chips" id="viewChips" role="group" aria-label="Vista"></div>
-    <div class="chips" id="floorChips" role="group" aria-label="Planta"></div>
     <span class="spacer"></span>
     <button class="chip" id="btnSearch" title="Buscar estación (Ctrl+K)" aria-expanded="false" aria-controls="searchPop">⌕ Buscar</button>
     <button class="chip" id="btnImport" title="Excel de estaciones (todas las pestañas) o CSV de la pestaña de esta planta">⤒ Importar</button>
@@ -27,7 +27,7 @@
 
   <div class="layout" id="fichaView">
     <!-- Ficha -->
-    <section class="panel" aria-label="Ficha de estación">
+    <section class="panel ficha-panel" aria-label="Ficha de estación">
       <h2>Ficha</h2>
       <p class="sub" id="sheetState"></p>
 
@@ -91,33 +91,34 @@
       </div>
     </section>
 
-    <!-- Revisiones -->
-    <section class="panel" aria-label="Revisiones de esta planta">
-      <h2 id="listTitle">Revisiones</h2>
-      <p class="sub">Mismas columnas que la hoja. Clic en una fila para corregirla. Todo se guarda en este navegador.</p>
+    <!-- Mapa y revisiones -->
+    <section class="panel work-panel" aria-label="Mapa y revisiones de esta planta">
+      <div class="map-wrap" id="mapView" aria-label="Mapa de la planta">
+        <div class="map-bar">
+          <div class="chips" id="mapSideChips" role="group" aria-label="Lado"></div>
+          <span class="spacer"></span>
+          <button class="chip" id="btnFilters" aria-expanded="false" aria-controls="mapFilters">Filtros</button>
+        </div>
+        <div class="map-filters hidden" id="mapFilters">
+          <div class="chips" id="mapFilterChips" role="group" aria-label="Estado"></div>
+          <div class="map-filter-row">
+            <span class="label">Fecha de revisión</span>
+            <div class="chips" id="mapDateChips" role="group" aria-label="Fecha de revisión"></div>
+            <label class="date-in">Desde <input type="date" id="dateFrom"></label>
+            <label class="date-in">Hasta <input type="date" id="dateTo"></label>
+          </div>
+        </div>
+        <div class="map" id="map"></div>
+        <div class="map-lists" id="mapLists"></div>
+      </div>
+
+      <div class="list-head">
+        <h2 id="listTitle">Revisiones</h2>
+        <p class="sub">Mismas columnas que la hoja. Clic en una fila para corregirla. Todo se guarda en este navegador.</p>
+      </div>
       <div class="table-wrap"><table id="list"></table></div>
     </section>
   </div>
-
-  <!-- Mapa -->
-  <section class="map-wrap hidden" id="mapView" aria-label="Mapa de la planta">
-    <div class="map-bar">
-      <div class="chips" id="mapSideChips" role="group" aria-label="Lado"></div>
-      <span class="spacer"></span>
-      <button class="chip" id="btnFilters" aria-expanded="false" aria-controls="mapFilters">Filtros</button>
-    </div>
-    <div class="map-filters hidden" id="mapFilters">
-      <div class="chips" id="mapFilterChips" role="group" aria-label="Estado"></div>
-      <div class="map-filter-row">
-        <span class="label">Fecha de revisión</span>
-        <div class="chips" id="mapDateChips" role="group" aria-label="Fecha de revisión"></div>
-        <label class="date-in">Desde <input type="date" id="dateFrom"></label>
-        <label class="date-in">Hasta <input type="date" id="dateTo"></label>
-      </div>
-    </div>
-    <div class="map" id="map"></div>
-    <div class="map-lists" id="mapLists"></div>
-  </section>
 
   <!-- Secuencia de escáneres: página propia (secuencia.html) para no mezclar estilos -->
   <section class="seq-wrap hidden" id="seqView" aria-label="Secuencia de escáneres">

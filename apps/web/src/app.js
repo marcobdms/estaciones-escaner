@@ -42,7 +42,7 @@
       records: [],   // revisiones guardadas
       sheets: {},    // hoja importada por planta: { pre, hdrRows, headers, rows, map, questions, file, at }
       drafts: {},    // ficha a medias por planta: no se pierde al cambiar de planta ni al recargar
-      view: 'ficha', // 'ficha' | 'mapa' | 'secuencia'
+      view: 'ficha', // 'ficha' | 'secuencia'
       mapSide: 'all', mapFilter: 'all', mapDate: 'any', mapFrom: '', mapTo: ''
     };
   }
@@ -489,24 +489,26 @@
 
   // ---------- Plantas ----------
   function renderFloors() {
-    chipGroup($('floorChips'), state.lists.floors, state.floor, function (f) {
-      if (f === state.floor) return;
-      persistDraft();           // la ficha a medias se queda guardada en su planta
-      state.floor = f; restoreDraft(); renderAll();
-    });
+    var sel = $('floorSelect'), floors = state.lists.floors;
+    sel.innerHTML = floors.map(function (f) { return '<option' + (f === state.floor ? ' selected' : '') + '>' + esc(f) + '</option>'; }).join('');
+    sel.value = state.floor;
   }
+  $('floorSelect').addEventListener('change', function (e) {
+    var f = e.target.value; if (!f || f === state.floor) return;
+    persistDraft();           // la ficha a medias se queda guardada en su planta
+    state.floor = f; restoreDraft(); renderAll();
+  });
   function renderAll() { renderFloors(); renderForm(); renderList(); renderView(); }
-  var VIEWS = { ficha: 'Ficha', mapa: 'Mapa', secuencia: '▶ Secuencia' };
+  var VIEWS = { ficha: 'Ficha', secuencia: '▶ Secuencia' };
   function renderView() {
     if (!VIEWS[state.view]) state.view = 'ficha';
     chipGroup($('viewChips'), Object.keys(VIEWS).map(function (k) { return VIEWS[k]; }), VIEWS[state.view], function (v) {
       state.view = Object.keys(VIEWS).filter(function (k) { return VIEWS[k] === v; })[0]; save(); renderView();
     });
     $('fichaView').classList.toggle('hidden', state.view !== 'ficha');
-    $('mapView').classList.toggle('hidden', state.view !== 'mapa');
     $('seqView').classList.toggle('hidden', state.view !== 'secuencia');
     $('tip').classList.add('hidden');
-    if (state.view === 'mapa') renderMap();
+    if (state.view === 'ficha') renderMap();
     if (state.view === 'secuencia') showSequence();
   }
 
@@ -844,7 +846,7 @@
   var resizeT;
   window.addEventListener('resize', function () {
     clearTimeout(resizeT);
-    resizeT = setTimeout(function () { if (state.view === 'mapa') renderMap(); if (state.view === 'secuencia') showSequence(); }, 120);
+    resizeT = setTimeout(function () { if (state.view === 'ficha') renderMap(); if (state.view === 'secuencia') showSequence(); }, 120);
   });
   window.addEventListener('scroll', function () { $('tip').classList.add('hidden'); }, { passive: true });
 
@@ -889,7 +891,7 @@
   function goToStation(h) {
     closeSearch();
     if (state.floor !== h.floor) { persistDraft(); state.floor = h.floor; restoreDraft(); }
-    state.view = 'mapa'; state.mapFilter = 'all'; state.mapDate = 'any'; state.mapFrom = ''; state.mapTo = '';
+    state.view = 'ficha'; state.mapFilter = 'all'; state.mapDate = 'any'; state.mapFrom = ''; state.mapTo = '';
     var p = parseStation(h.estacion);
     if (p && state.mapSide !== 'all' && state.mapSide !== p.side) state.mapSide = 'all';
     renderAll();
