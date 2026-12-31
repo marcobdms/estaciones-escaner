@@ -77,7 +77,7 @@ El historial y la hoja importada se guardan en el servidor. **Editor → Copia d
 ## Cambiar la secuencia
 
 La secuencia oficial está en `apps/web/src/secuencia-pasos.js` y sus imágenes en `apps/web/public/codigos/`.
-Si alguien la modifica desde la pantalla, el cambio solo afecta a su navegador; **↺ Secuencia oficial** lo deshace.
+Si alguien la modifica desde la pantalla, el cambio solo afecta a su navegador.
 
 ## Datos que no van al repositorio
 

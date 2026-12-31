@@ -1,7 +1,6 @@
 import CATALOG from './estaciones.js';
 import { parseCSV, readXlsx } from './excel.js';
-import { QUESTIONS, TICKET_KEYS, analizarHoja, cambiosPara, cell, excelDate, fixDate, stationKey } from './hoja.js';
-import { patchXlsx } from './escribir.js';
+import { QUESTIONS, TICKET_KEYS, analizarHoja, cell, excelDate, fixDate, stationKey } from './hoja.js';
 import * as servidor from './servidor.js';
 
 (function () {
@@ -382,7 +381,7 @@ import * as servidor from './servidor.js';
         (bad.length ? '<div class="h-bad">' + esc(bad.join(' · ')) + '</div>' : '') +
         (tickets.length ? '<div>Tickets: ' + esc(tickets.join(', ')) + '</div>' : '') +
         (it.comentario ? '<div class="h-muted">' + esc(it.comentario) + '</div>' : '') +
-        (it.rec ? '<div class="h-actions"><button type="button" tabindex="-1" data-edit="' + it.rec.id + '">Corregir</button><button type="button" tabindex="-1" data-del="' + it.rec.id + '">Borrar</button></div>' : '') +
+        (it.rec ? '<div class="h-actions"><button type="button" tabindex="-1" data-edit="' + esc(it.rec.id) + '">Corregir</button><button type="button" tabindex="-1" data-del="' + esc(it.rec.id) + '">Borrar</button></div>' : '') +
         '</div>';
     }).join('');
   }
@@ -503,13 +502,13 @@ import * as servidor from './servidor.js';
       '<th>Quién</th><th>Tickets</th><th>Comentarios</th><th></th></tr>';
     recs.forEach(function (r) {
       var snBad = r.coincide === false;
-      h += '<tr class="rec' + (r.id === editingId ? ' editing' : '') + '" data-id="' + r.id + '">' +
+      h += '<tr class="rec' + (r.id === editingId ? ' editing' : '') + '" data-id="' + esc(r.id) + '">' +
         '<td>' + esc(r.fecha) + '</td><td><b>' + esc(r.estacion) + '</b></td><td>' + esc(r.zona) + '</td><td>' + esc(r.modelo) + '</td>' +
         '<td class="sn' + (snBad ? ' bad' : '') + '"' + (snBad ? ' title="Antes: ' + esc(r.esperado) + '"' : '') + '>' + esc(r.serial) + '</td>' +
         qs.map(function (q) { var v = r[q.key]; return '<td>' + (v === 'Si' ? '<span class="pill ok">Sí</span>' : v === 'No' ? '<span class="pill bad">No</span>' : '<span class="pill none">—</span>') + '</td>'; }).join('') +
         '<td>' + esc(r.login) + '</td><td>' + esc([r.ticket1, r.ticket2, r.ticket3].filter(Boolean).join(', ')) + '</td>' +
         '<td class="comment" title="' + esc(r.comentario) + '">' + esc(r.comentario) + '</td>' +
-        '<td><button class="icon-btn" data-del="' + r.id + '" title="Borrar">✕</button></td></tr>';
+        '<td><button class="icon-btn" data-del="' + esc(r.id) + '" title="Borrar">✕</button></td></tr>';
     });
     t.innerHTML = h;
   }

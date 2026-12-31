@@ -12,7 +12,6 @@ export const PASOS = [
   { name: 'Borrado nueva', cmd: '', kind: 'normal', img: '12-borrado-nueva.png' },
   { name: 'Borrado 1911', cmd: '', kind: 'normal', img: '13-borrado-1911.png' },
   { name: 'QR inicial · Lead/Pack Non Sort / Prob. Solve', cmd: '', kind: 'normal', img: '01-qr-inicial.png' },
-  { name: 'Código de la base', cmd: '', kind: 'normal', img: '02-base.png', fisico: true },
   { name: 'Duración de la alarma', cmd: 'BT_ORD.', kind: 'alarm', img: '03-alarma-duracion.png' },
   { name: 'Número 2', cmd: 'K2K', kind: 'alarm', img: '04-numero-2.png' },
   { name: 'Número 5', cmd: 'K5K', kind: 'alarm', img: '05-numero-5.png' },
@@ -24,6 +23,5 @@ export const PASOS = [
   { name: 'Guardar', cmd: 'MNUSAV.', kind: 'alarm', img: '07-guardar.png' },
   { name: 'Bajo alcance', cmd: 'BT_TXP1.', kind: 'normal', img: '09-bajo-alcance.png' },
   { name: 'Base solo carga', cmd: 'BASLNK0.', kind: 'normal', img: '10-solo-carga.png' },
-  { name: 'Bloquear vínculo', cmd: 'BASCON0,DNG1.', kind: 'normal', img: '11-bloquear-vinculo.png' },
-  { name: 'Reescanear código de la base', cmd: '', kind: 'normal', img: '02-base.png', fisico: true }
+  { name: 'Bloquear vínculo', cmd: 'BASCON0,DNG1.', kind: 'normal', img: '11-bloquear-vinculo.png' }
 ];
